@@ -225,3 +225,9 @@ https://github.com/4o4E/EmoRepo/releases/latest/download/release-index.json
 - 标签 `v0.7.0` 指向 `329b2182178b85e261106b13e6ae9c18fb9ca05a`；[release run `52470070293`](https://github.com/4o4E/EmoRepo/actions/runs/52470070293) 与配套 [main dev run `52470066636`](https://github.com/4o4E/EmoRepo/actions/runs/52470066636) 均通过全部 JVM 单测、五个生产签名 APK 构建、v2 签名证书 SHA-256 校验、更新索引生成与 GitHub Release 发布。
 - 匿名访问 `releases/latest/download/release-index.json` 返回 `v0.7.0`、`versionCode=7000`、提交 `329b2182178b85e261106b13e6ae9c18fb9ca05a` 及 universal、arm64-v8a、armeabi-v7a、x86、x86_64 五个正式包资产；`draft=false`、`prerelease=false`。
 - 本版包含 QQ/微信无障碍与悬浮窗模式、共享表情面板、Google Noto Color Emoji 自定义悬浮球、四步新手引导与空库导入提示；已从 GitHub Release 下载 `EmoRepo-0.7.0-arm64-v8a.apk` 覆盖安装到 `pad`，完成清数据从 0 克隆公开仓库、四步引导、新建/导入/排序/跨包移动/删除/重命名/折叠、QQ LSPosed 与无障碍模式发送、微信无障碍静图与动图发送真机验收。
+
+## 2026-12-29 0.7.1 release 验收
+
+- 标签 `v0.7.1` 指向 `0892f60f0394697b1c7b1f2f097853c804ff700f`；[release run `52488932805`](https://github.com/4o4E/EmoRepo/actions/runs/52488932805) 与配套 [main dev run `52488933039`](https://github.com/4o4E/EmoRepo/actions/runs/52488933039) 均通过 151 项 JVM 单测、五个生产签名 APK 构建、v2 签名证书 SHA-256 校验、更新索引生成与 GitHub Release 发布。
+- 匿名访问 `releases/latest/download/release-index.json` 返回 `v0.7.1`、`versionCode=7001`、提交 `0892f60f0394697b1c7b1f2f097853c804ff700f`、证书摘要 `95aea64497d6e79e56a29d77624f876d27e5ad1c7d0fc867932cc7f556268022` 及 universal、arm64-v8a、armeabi-v7a、x86、x86_64 五个正式包资产；`draft=false`、`prerelease=false`。
+- 本版包含 QQ 发送后悬浮球稳定性修复、手机端微信 GIF 相册 `WindowInsets` 适配与兜底像素自校准/严格聊天窗口成功判定，以及通过 CI Secrets 注入凭证的全链路脱敏诊断与调试上报（异常实时 + 成功批量）；上述修复与遥测客户端已完成 JVM 单测、CI 签名构建与 Cloudflare 接收端实测验证，手机真机端到端待用户实测验收。
