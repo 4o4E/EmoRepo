@@ -15,6 +15,32 @@ EmoRepo 是一个以跨端同步为目标的 Git 表情仓库：表情原图、�
   - **下拉控制中心单次展开**：平时不占屏幕，在聊天页下拉控制中心点 EmoRepo 磁贴展开一次，发送或关闭后彻底收起。
 - **App 本地管理**：新建/重命名/折叠/拖动排序表情包，多选批量导入、删除与跨包移动，支持全屏缩放预览、原文件导出与系统转发。
 
+## 效果演示
+
+### 1. 从零配置与表情包管理
+
+演示首次四步引导克隆仓库、新建表情包、批量导入表情、置顶/跨包移动/删除、平铺视图、重命名与折叠分组：
+
+https://github.com/user-attachments/assets/a75e593f-309d-44f5-9754-c54c7712967c
+
+### 2. QQ 使用演示（LSPosed 模式）
+
+长按 QQ 原生表情按钮展开共享面板并直接发送静图与 GIF 表情：
+
+https://github.com/user-attachments/assets/f2d6ae6e-e113-4fab-849f-a164b1104299
+
+### 3. QQ 使用演示（无障碍悬浮窗模式）
+
+无需 Root / LSPosed，通过悬浮球展开面板并原地跨应用拖放发送静图与 GIF：
+
+https://github.com/user-attachments/assets/745e4eff-fe6d-4832-a2b3-3046e01208b6
+
+### 4. 微信使用演示（无障碍悬浮窗模式）
+
+悬浮球展开共享面板，静图直发、GIF 全自动发成真正的 `[动画表情]`：
+
+https://github.com/user-attachments/assets/a148f176-e721-4f38-9885-69b99aee09dd
+
 ## 使用条件
 
 - Android 7.0（API 24）或更高版本；微信 GIF 自动发送需要 Android 11（API 30）及以上（低版本自动降级为静态拖放）。
