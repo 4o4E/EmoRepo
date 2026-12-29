@@ -25,6 +25,7 @@
 19. [`diagnostics/logging.md`](diagnostics/logging.md)：文件日志、脱敏、轮转、同步恢复和导出诊断包。
 20. [`release/in-app-updates.md`](release/in-app-updates.md)：App 内检查、下载、校验和安装 GitHub Release。
 21. [`git/storage-maintenance.md`](git/storage-maintenance.md)：Android 本地浅克隆、空间阈值和安全 GC。
+22. [`architecture/accessibility-overlay.md`](architecture/accessibility-overlay.md)：QQ 与微信无障碍悬浮窗、按应用模式、控制中心磁贴与全自动发送。
 
 ## 状态
 

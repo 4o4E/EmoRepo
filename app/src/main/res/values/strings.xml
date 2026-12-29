@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">表情仓</string>
+    <string name="accessibility_service_label">表情仓无障碍悬浮窗</string>
+    <string name="accessibility_service_description">识别微信与 QQ 前台聊天窗口，通过悬浮窗面板发送表情仓内的静态图与动图表情。</string>
+    <string name="quick_tile_label">表情仓</string>
 </resources>

@@ -155,6 +155,7 @@ internal object EmoRepoMessageMenuHook {
                     }
                     val message = getMessageMethod.invoke(param.thisObject) ?: return
                     val context = getContextMethod.invoke(param.thisObject) as? Context ?: return
+                    if (!QqLspModeGate.isLsposedEnabled(context)) return
                     val item = createMenuItem(
                         context = context,
                         message = message,

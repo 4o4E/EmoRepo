@@ -1,5 +1,6 @@
 package top.e404.emorepo.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -44,14 +46,19 @@ fun OnboardingScreen(state: EmoRepoState) {
     var deviceId by rememberSaveable { mutableStateOf(state.settings.deviceId) }
     var localError by rememberSaveable { mutableStateOf<String?>(null) }
 
-    Box(Modifier.fillMaxSize()) {
+    val activeStep = if (state.postSetupGuidePending) 3 else step
+    BackHandler(enabled = state.postSetupGuidePending) {
+        state.finishPostSetupGuide()
+    }
+
+    Box(Modifier.fillMaxSize().safeDrawingPadding()) {
         Column(
             modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text("开始使用表情仓", style = MaterialTheme.typography.headlineMedium)
-            Text("步骤 ${step + 1} / 3", style = MaterialTheme.typography.labelLarge)
-            when (step) {
+            Text("步骤 ${activeStep + 1} / 4", style = MaterialTheme.typography.labelLarge)
+            when (activeStep) {
                 0 -> RepositorySetupStep(
                     remoteUrl = remoteUrl,
                     token = token,
@@ -66,13 +73,14 @@ fun OnboardingScreen(state: EmoRepoState) {
                     onAuthorEmailChange = { authorEmail = it },
                     onDeviceIdChange = { deviceId = it },
                 )
-                else -> SetupSummary(
+                2 -> SetupSummary(
                     remoteUrl = remoteUrl.trim(),
                     authorName = authorName.trim(),
                     authorEmail = authorEmail.trim(),
                     deviceId = deviceId.trim(),
                     hasToken = token.isNotBlank(),
                 )
+                else -> AccessibilitySetupStep(state = state)
             }
 
             localError?.let { error ->
@@ -91,30 +99,38 @@ fun OnboardingScreen(state: EmoRepoState) {
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                if (step > 0) {
-                    TextButton(onClick = { step--; localError = null }, enabled = !state.busy) {
-                        Text("上一步")
+                when {
+                    activeStep == 3 -> {
+                        TextButton(onClick = state::finishPostSetupGuide) { Text("跳过") }
+                        Button(onClick = state::finishPostSetupGuide) { Text("完成并进入主页") }
                     }
-                } else {
-                    Spacer(Modifier)
-                }
-                Button(
-                    enabled = !state.busy,
-                    onClick = {
-                        localError = runCatching {
-                            if (step == 0) validateHttpsRemote(remoteUrl.trim())
-                            else SetupInput(remoteUrl, authorName, authorEmail, deviceId).validated()
-                        }.exceptionOrNull()?.message
-                        if (localError == null) {
-                            if (step < 2) step++
-                            else state.completeSetup(
-                                SetupInput(remoteUrl, authorName, authorEmail, deviceId),
-                                token,
-                            )
+                    else -> {
+                        if (activeStep > 0) {
+                            TextButton(onClick = { step--; localError = null }, enabled = !state.busy) {
+                                Text("上一步")
+                            }
+                        } else {
+                            Spacer(Modifier)
                         }
-                    },
-                ) {
-                    Text(if (step == 2) "克隆仓库" else "下一步")
+                        Button(
+                            enabled = !state.busy,
+                            onClick = {
+                                localError = runCatching {
+                                    if (activeStep == 0) validateHttpsRemote(remoteUrl.trim())
+                                    else SetupInput(remoteUrl, authorName, authorEmail, deviceId).validated()
+                                }.exceptionOrNull()?.message
+                                if (localError == null) {
+                                    if (activeStep < 2) step++
+                                    else state.completeSetup(
+                                        SetupInput(remoteUrl, authorName, authorEmail, deviceId),
+                                        token,
+                                    )
+                                }
+                            },
+                        ) {
+                            Text(if (activeStep == 2) "克隆仓库" else "下一步")
+                        }
+                    }
                 }
             }
         }
@@ -129,12 +145,15 @@ private fun RepositorySetupStep(
     onRemoteUrlChange: (String) -> Unit,
     onTokenChange: (String) -> Unit,
 ) {
+    var guideExpanded by rememberSaveable { mutableStateOf(false) }
+
     Text("仓库", style = MaterialTheme.typography.titleLarge)
-    Text("填写已有表情仓库的 HTTPS 地址。公开仓库可以不填 Token。")
+    Text("填写已有表情仓库的 HTTPS 地址。公开只读仓库可以不填 Token；需要上传表情或同步记录请填写具备读写权限的 Token。")
     OutlinedTextField(
         value = remoteUrl,
         onValueChange = onRemoteUrlChange,
         label = { Text("HTTPS 远端地址") },
+        placeholder = { Text("https://github.com/用户名/仓库名.git") },
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
@@ -147,6 +166,39 @@ private fun RepositorySetupStep(
         modifier = Modifier.fillMaxWidth(),
         visualTransformation = PasswordVisualTransformation(),
     )
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        onClick = { guideExpanded = !guideExpanded },
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                if (guideExpanded) "如何准备 Git 仓库与 Token（点此收起）" else "没有现成仓库？点此查看准备步骤",
+                style = MaterialTheme.typography.labelLarge,
+            )
+            if (guideExpanded) {
+                Text(
+                    "1. 在 GitHub、Gitee 或自建 Git 平台新建仓库（推荐私有仓库）。",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
+                    "2. 建仓时务必勾选「Add a README file」（或先提交 1 个初始提交），否则空仓库没有默认分支无法克隆。",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
+                    "3. 复制仓库的 HTTPS 地址填入上方输入框（暂不支持 SSH）。",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
+                    "4. 私有仓库或需同步写入时生成访问令牌：GitHub 推荐使用 Fine-grained Token，仅选择该仓库并授予 Contents 读写权限。",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -198,7 +250,38 @@ private fun SetupSummary(
     SummaryRow("认证", if (hasToken) "已提供 Token" else "公开访问")
     SummaryRow("Git 作者", "$authorName <$authorEmail>")
     SummaryRow("设备 ID", deviceId)
-    Text("克隆成功前不会进入主界面。Token 只会加密保存在 Android Keystore 中。")
+    Text("克隆成功前不会进入下一步。Token 只会加密保存在 Android Keystore 中。")
+}
+
+@Composable
+private fun AccessibilitySetupStep(state: EmoRepoState) {
+    val current = state.settings
+    Text("无障碍与悬浮窗（可选）", style = MaterialTheme.typography.titleLarge)
+    Text(
+        "仓库已克隆完成。此步骤仅在设备无 Root / LSPosed 环境，或需要在微信中使用时才需要配置；如果只使用 QQ LSPosed 模式，可直接点击下方「跳过」。",
+        style = MaterialTheme.typography.bodyMedium,
+    )
+    Card(Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            AppIntegrationSection(
+                qqIntegrationMode = current.qqIntegrationMode,
+                wechatIntegrationMode = current.wechatIntegrationMode,
+                qqOverlayTriggerMode = current.qqOverlayTriggerMode,
+                wechatOverlayTriggerMode = current.wechatOverlayTriggerMode,
+                floatingBallLabel = current.floatingBallLabel,
+                onUpdate = state::updateIntegrationSettings,
+                onFloatingBallLabelChange = state::updateFloatingBallLabel,
+            )
+        }
+    }
+    Text(
+        "以后也可以随时在主页左上角菜单 →「软件设置 → 应用接入与悬浮窗」中调整。",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @Composable

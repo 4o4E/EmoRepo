@@ -44,6 +44,46 @@ class AppSettingsTest {
         assertEquals(8, settings().copy(qqPanelColumns = 8).validated().qqPanelColumns)
     }
 
+    @Test
+    fun `defaults preserve QQ LSPosed and isolate per-app overlay trigger modes`() {
+        val defaults = settings().validated()
+        assertEquals(QqIntegrationMode.LSPOSED, defaults.qqIntegrationMode)
+        assertEquals(WechatIntegrationMode.DISABLED, defaults.wechatIntegrationMode)
+        assertEquals(null, defaults.overlayTriggerForPackage(QQ_PACKAGE_NAME))
+        assertEquals(null, defaults.overlayTriggerForPackage(WECHAT_PACKAGE_NAME))
+
+        val mixed = defaults.copy(
+            qqIntegrationMode = QqIntegrationMode.ACCESSIBILITY,
+            qqOverlayTriggerMode = OverlayTriggerMode.QUICK_TILE,
+            wechatIntegrationMode = WechatIntegrationMode.ACCESSIBILITY,
+            wechatOverlayTriggerMode = OverlayTriggerMode.FLOATING_BALL,
+        ).validated()
+        assertEquals(OverlayTriggerMode.QUICK_TILE, mixed.overlayTriggerForPackage(QQ_PACKAGE_NAME))
+        assertEquals(OverlayTriggerMode.FLOATING_BALL, mixed.overlayTriggerForPackage(WECHAT_PACKAGE_NAME))
+        assertEquals(null, mixed.overlayTriggerForPackage("com.example.other"))
+    }
+
+    @Test
+    fun `validates floating ball emoji and short text labels by grapheme clusters`() {
+        assertEquals("😀", settings().validated().floatingBallLabel)
+        assertEquals("🐱", settings().copy(floatingBallLabel = " 🐱 ").validated().floatingBallLabel)
+        assertEquals("❤️", settings().copy(floatingBallLabel = "❤️").validated().floatingBallLabel)
+        assertEquals("表情", settings().copy(floatingBallLabel = "表情").validated().floatingBallLabel)
+        assertEquals(true, isEmojiFloatingBallLabel("😀"))
+        assertEquals(true, isEmojiFloatingBallLabel("❤️"))
+        assertEquals(false, isEmojiFloatingBallLabel("表"))
+
+        assertThrows(IllegalArgumentException::class.java) {
+            settings().copy(floatingBallLabel = "   ").validated()
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            settings().copy(floatingBallLabel = "表情仓").validated()
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            settings().copy(floatingBallLabel = "😀\n").validated()
+        }
+    }
+
     private fun settings(
         remoteUrl: String = "https://example.com/owner/repository.git",
         authorEmail: String = "user@example.com",

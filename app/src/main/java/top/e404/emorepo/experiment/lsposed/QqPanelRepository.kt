@@ -8,6 +8,7 @@ import android.os.CancellationSignal
 import java.io.IOException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import top.e404.emorepo.config.QqIntegrationMode
 import top.e404.emorepo.ipc.EmoRepoIpcContract
 
 /** QQ 进程使用的只读仓库客户端，所有调用仍由 EmoRepo Provider 校验调用 UID。 */
@@ -20,7 +21,15 @@ internal object QqPanelRepository {
                 cursor.getColumnIndexOrThrow(EmoRepoIpcContract.COLUMN_PANEL_COLUMNS),
             )
             require(columns in 3..8) { "EmoRepo QQ 面板列数无效：$columns" }
-            PanelConfiguration(columns)
+            val modeIndex = cursor.getColumnIndex(EmoRepoIpcContract.COLUMN_QQ_INTEGRATION_MODE)
+            val mode = if (modeIndex >= 0) {
+                cursor.getString(modeIndex)?.let { raw ->
+                    runCatching { QqIntegrationMode.valueOf(raw) }.getOrNull()
+                } ?: QqIntegrationMode.DISABLED
+            } else {
+                QqIntegrationMode.LSPOSED
+            }
+            PanelConfiguration(columns = columns, qqIntegrationMode = mode)
         }
     }
 
@@ -174,4 +183,5 @@ internal data class PanelItem(
 
 internal data class PanelConfiguration(
     val columns: Int,
+    val qqIntegrationMode: QqIntegrationMode = QqIntegrationMode.LSPOSED,
 )

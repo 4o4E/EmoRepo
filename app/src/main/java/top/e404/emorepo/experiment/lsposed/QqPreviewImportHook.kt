@@ -71,6 +71,10 @@ internal object QqPreviewImportHook {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     if (!pendingNewGalleryPanel) return
                     val root = param.args.firstOrNull() as? View ?: return
+                    if (!QqLspModeGate.isLsposedEnabled(root.context)) {
+                        pendingNewGalleryPanel = false
+                        return
+                    }
                     scheduleNewItem(
                         fragment = param.thisObject,
                         fallbackRoot = root,
@@ -230,6 +234,8 @@ internal object QqPreviewImportHook {
                         val panel = param.thisObject ?: return
                         val listener = findLegacyListener(panel) ?: return
                         val source = resolveLegacySource(listener) ?: return
+                        val activity = source.activity.get() ?: return
+                        if (!QqLspModeGate.isLsposedEnabled(activity)) return
                         if (!hookLegacyClick(panel, itemClass)) return
                         if (appendLegacyItem(panel, itemClass, constructor, source)) {
                             QqPanelIntegration.log("已追加 QQ 旧式表情预览导入菜单")

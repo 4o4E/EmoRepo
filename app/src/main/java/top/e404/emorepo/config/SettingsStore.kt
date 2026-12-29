@@ -63,6 +63,25 @@ class SettingsStore(context: Context) {
             commitMessage = preferences.getString(KEY_COMMIT_MESSAGE, DEFAULT_COMMIT_MESSAGE)
                 ?: DEFAULT_COMMIT_MESSAGE,
             qqPanelColumns = preferences.getInt(KEY_QQ_PANEL_COLUMNS, DEFAULT_QQ_PANEL_COLUMNS),
+            qqIntegrationMode = parseEnum(
+                preferences.getString(KEY_QQ_INTEGRATION_MODE, null),
+                QqIntegrationMode.LSPOSED,
+            ),
+            wechatIntegrationMode = parseEnum(
+                preferences.getString(KEY_WECHAT_INTEGRATION_MODE, null),
+                WechatIntegrationMode.DISABLED,
+            ),
+            qqOverlayTriggerMode = parseEnum(
+                preferences.getString(KEY_QQ_OVERLAY_TRIGGER_MODE, null),
+                OverlayTriggerMode.FLOATING_BALL,
+            ),
+            wechatOverlayTriggerMode = parseEnum(
+                preferences.getString(KEY_WECHAT_OVERLAY_TRIGGER_MODE, null),
+                OverlayTriggerMode.FLOATING_BALL,
+            ),
+            floatingBallLabel = preferences.getString(KEY_FLOATING_BALL_LABEL, null)
+                ?.let { raw -> runCatching { validateFloatingBallLabel(raw) }.getOrNull() }
+                ?: DEFAULT_FLOATING_BALL_LABEL,
         )
     }
 
@@ -79,8 +98,29 @@ class SettingsStore(context: Context) {
             putInt(KEY_BACKGROUND_SYNC_INTERVAL_MINUTES, valid.backgroundSyncIntervalMinutes)
             putString(KEY_COMMIT_MESSAGE, valid.commitMessage)
             putInt(KEY_QQ_PANEL_COLUMNS, valid.qqPanelColumns)
+            putString(KEY_QQ_INTEGRATION_MODE, valid.qqIntegrationMode.name)
+            putString(KEY_WECHAT_INTEGRATION_MODE, valid.wechatIntegrationMode.name)
+            putString(KEY_QQ_OVERLAY_TRIGGER_MODE, valid.qqOverlayTriggerMode.name)
+            putString(KEY_WECHAT_OVERLAY_TRIGGER_MODE, valid.wechatOverlayTriggerMode.name)
+            putString(KEY_FLOATING_BALL_LABEL, valid.floatingBallLabel)
         }
     }
+
+    fun loadFloatingBallPosition(): FloatingBallPosition = FloatingBallPosition(
+        snapRight = preferences.getBoolean(KEY_FLOATING_BALL_SNAP_RIGHT, true),
+        verticalFraction = preferences.getFloat(KEY_FLOATING_BALL_VERTICAL_FRACTION, 0.62f)
+            .coerceIn(0.08f, 0.90f),
+    )
+
+    fun saveFloatingBallPosition(position: FloatingBallPosition) {
+        preferences.edit(commit = true) {
+            putBoolean(KEY_FLOATING_BALL_SNAP_RIGHT, position.snapRight)
+            putFloat(KEY_FLOATING_BALL_VERTICAL_FRACTION, position.verticalFraction.coerceIn(0.08f, 0.90f))
+        }
+    }
+
+    private inline fun <reified T : Enum<T>> parseEnum(raw: String?, fallback: T): T =
+        raw?.let { value -> runCatching { enumValueOf<T>(value) }.getOrNull() } ?: fallback
 
     fun loadSyncStatus(): SyncStatus = SyncStatus(
         phase = runCatching {
@@ -138,6 +178,13 @@ class SettingsStore(context: Context) {
         private const val KEY_BACKGROUND_SYNC_INTERVAL_MINUTES = "background_sync_interval_minutes"
         private const val KEY_COMMIT_MESSAGE = "commit_message"
         private const val KEY_QQ_PANEL_COLUMNS = "qq_panel_columns"
+        private const val KEY_QQ_INTEGRATION_MODE = "qq_integration_mode"
+        private const val KEY_WECHAT_INTEGRATION_MODE = "wechat_integration_mode"
+        private const val KEY_QQ_OVERLAY_TRIGGER_MODE = "qq_overlay_trigger_mode"
+        private const val KEY_WECHAT_OVERLAY_TRIGGER_MODE = "wechat_overlay_trigger_mode"
+        private const val KEY_FLOATING_BALL_LABEL = "floating_ball_label"
+        private const val KEY_FLOATING_BALL_SNAP_RIGHT = "floating_ball_snap_right"
+        private const val KEY_FLOATING_BALL_VERTICAL_FRACTION = "floating_ball_vertical_fraction"
         private const val KEY_SYNC_PHASE = "sync_phase"
         private const val KEY_LAST_SUCCESS_TIME = "last_success_time"
         private const val KEY_LAST_ERROR = "last_error"

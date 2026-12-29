@@ -18,12 +18,12 @@
 
 - EmoRepo 业务代码使用 Kotlin 和 Gradle Kotlin DSL。
 - QAuxiliary PR 中面向外部模块的稳定 SPI 可以使用少量 Java；不得把这一例外扩展到 EmoRepo 业务代码。
-- EmoRepo 不直接定位或 Hook QQ 类，只支持 Android QQ，不支持 TIM。
+- 仅支持 Android QQ（LSPosed Hook 或无障碍悬浮窗）与 Android 微信（无障碍悬浮窗），不支持 TIM。
 - 不为旧 `index.json` 实现读取、迁移或双写。
 - 不复制 QAuxiliary 的 Hook/定位实现到本仓库。
 - 不创建没有当前用途的模块、抽象或文档。
 
 ## 验证
 
-- 源码检查、JVM 测试、Android 构建、QAux 集成和 QQ 真机测试必须明确区分。
-- 未在真实 QQ 进程验证的功能，不得描述为运行时已通过。
+- 源码检查、JVM 测试、Android 构建、QQ/微信真机测试必须明确区分。
+- 未在真实 QQ / 微信进程验证的功能，不得描述为运行时已通过。

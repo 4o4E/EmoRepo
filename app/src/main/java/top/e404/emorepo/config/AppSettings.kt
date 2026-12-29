@@ -1,7 +1,30 @@
 package top.e404.emorepo.config
 
 import java.net.URI
+import java.text.BreakIterator
+import java.util.Locale
 import top.e404.emorepo.repository.RecentUsageRepository
+
+enum class QqIntegrationMode {
+    DISABLED,
+    LSPOSED,
+    ACCESSIBILITY,
+}
+
+enum class WechatIntegrationMode {
+    DISABLED,
+    ACCESSIBILITY,
+}
+
+enum class OverlayTriggerMode {
+    FLOATING_BALL,
+    QUICK_TILE,
+}
+
+data class FloatingBallPosition(
+    val snapRight: Boolean = true,
+    val verticalFraction: Float = 0.62f,
+)
 
 data class AppSettings(
     val setupComplete: Boolean,
@@ -14,7 +37,25 @@ data class AppSettings(
     val backgroundSyncIntervalMinutes: Int = DEFAULT_BACKGROUND_SYNC_INTERVAL_MINUTES,
     val commitMessage: String = DEFAULT_COMMIT_MESSAGE,
     val qqPanelColumns: Int = DEFAULT_QQ_PANEL_COLUMNS,
-)
+    val qqIntegrationMode: QqIntegrationMode = QqIntegrationMode.LSPOSED,
+    val wechatIntegrationMode: WechatIntegrationMode = WechatIntegrationMode.DISABLED,
+    val qqOverlayTriggerMode: OverlayTriggerMode = OverlayTriggerMode.FLOATING_BALL,
+    val wechatOverlayTriggerMode: OverlayTriggerMode = OverlayTriggerMode.FLOATING_BALL,
+    val floatingBallLabel: String = DEFAULT_FLOATING_BALL_LABEL,
+) {
+    /** 返回该前台包名对应的无障碍悬浮窗唤起方式；未启用无障碍悬浮窗时返回 null。 */
+    fun overlayTriggerForPackage(packageName: String): OverlayTriggerMode? = when (packageName) {
+        QQ_PACKAGE_NAME ->
+            qqOverlayTriggerMode.takeIf { qqIntegrationMode == QqIntegrationMode.ACCESSIBILITY }
+        WECHAT_PACKAGE_NAME ->
+            wechatOverlayTriggerMode.takeIf { wechatIntegrationMode == WechatIntegrationMode.ACCESSIBILITY }
+        else -> null
+    }
+
+    fun isAccessibilityOverlayEnabledForAnyApp(): Boolean =
+        qqIntegrationMode == QqIntegrationMode.ACCESSIBILITY ||
+            wechatIntegrationMode == WechatIntegrationMode.ACCESSIBILITY
+}
 
 data class SetupInput(
     val remoteUrl: String,
@@ -49,13 +90,60 @@ fun AppSettings.validated(): AppSettings {
     require(qqPanelColumns in MINIMUM_QQ_PANEL_COLUMNS..MAXIMUM_QQ_PANEL_COLUMNS) {
         "QQ 面板每行表情数量必须为 3 到 8"
     }
+    val normalizedLabel = validateFloatingBallLabel(floatingBallLabel)
     return copy(
         remoteUrl = setup.remoteUrl,
         authorName = setup.authorName,
         authorEmail = setup.authorEmail,
         deviceId = setup.deviceId,
         commitMessage = commitMessage.trim(),
+        floatingBallLabel = normalizedLabel,
     )
+}
+
+/** 校验悬浮球显示内容：允许 1 到 2 个用户感知字符（支持多码点 Emoji 组合，不允许换行或控制字符）。 */
+fun validateFloatingBallLabel(raw: String): String {
+    require(raw.none { ch -> ch == '\n' || ch == '\r' || ch == '\t' || Character.isISOControl(ch) }) {
+        "悬浮球显示内容不能包含换行或控制字符"
+    }
+    val trimmed = raw.trim()
+    require(trimmed.isNotEmpty()) { "悬浮球显示内容不能为空" }
+    val count = countGraphemeClusters(trimmed)
+    require(count in 1..MAXIMUM_FLOATING_BALL_LABEL_GRAPHEMES) {
+        "悬浮球显示内容最多 $MAXIMUM_FLOATING_BALL_LABEL_GRAPHEMES 个字或表情"
+    }
+    return trimmed
+}
+
+fun countGraphemeClusters(text: String): Int {
+    if (text.isEmpty()) return 0
+    val iterator = BreakIterator.getCharacterInstance(Locale.ROOT)
+    iterator.setText(text)
+    var count = 0
+    var start = iterator.first()
+    var end = iterator.next()
+    while (end != BreakIterator.DONE) {
+        if (end > start) count++
+        start = end
+        end = iterator.next()
+    }
+    return count
+}
+
+fun isEmojiFloatingBallLabel(label: String): Boolean {
+    var index = 0
+    while (index < label.length) {
+        val codePoint = label.codePointAt(index)
+        if (
+            codePoint >= 0x1F000 ||
+            codePoint == 0xFE0F ||
+            Character.getType(codePoint) == Character.OTHER_SYMBOL.toInt()
+        ) {
+            return true
+        }
+        index += Character.charCount(codePoint)
+    }
+    return false
 }
 
 fun validateHttpsRemote(value: String) {
@@ -76,5 +164,10 @@ const val DEFAULT_COMMIT_MESSAGE = "Update local emoticons"
 const val DEFAULT_QQ_PANEL_COLUMNS = 4
 const val MINIMUM_QQ_PANEL_COLUMNS = 3
 const val MAXIMUM_QQ_PANEL_COLUMNS = 8
+const val DEFAULT_FLOATING_BALL_LABEL = "😀"
+const val MAXIMUM_FLOATING_BALL_LABEL_GRAPHEMES = 2
+val FLOATING_BALL_LABEL_PRESETS = listOf("😀", "😊", "🐱", "✨", "🔥", "表")
+const val QQ_PACKAGE_NAME = "com.tencent.mobileqq"
+const val WECHAT_PACKAGE_NAME = "com.tencent.mm"
 
 private val EMAIL_PATTERN = Regex("^[^\\s@]+@[^\\s@]+$")

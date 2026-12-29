@@ -8,7 +8,7 @@
 |---|---|---|---|---|
 | BASE-001 | 项目身份为 EmoRepo / `top.e404.emorepo` | `decisions/0001-foundation.md` | implemented | Gradle、Manifest |
 | BASE-002 | 业务代码使用 Kotlin | `decisions/0001-foundation.md` | implemented | App 骨架 |
-| SCOPE-001 | 只支持 Android QQ | `scope.md` | confirmed | — |
+| SCOPE-001 | 支持 Android QQ（LSPosed Hook / 无障碍悬浮窗）与 Android 微信（无障碍悬浮窗） | `scope.md` | confirmed | — |
 | QAUX-001 | 不直接 Hook QQ，依赖通用 QAux Provider | `architecture/qaux-integration.md` | superseded | 已由独立 LSPosed 方案取代，历史实验分支保留 |
 | QAUX-002 | QAux 本地和 Provider 的 GIF 按原始时间轴播放并支持最高 100 FPS，发送仍使用原文件 | `architecture/qaux-integration.md` | verified | QAux `GifFrameTiming`、`GifLoopController`、`ExactTimingGifDecoder`、`StickerGifDrawable`；6 项 JVM 测试、Debug APK 构建、537 帧双循环时长、100 条最近记录/20 个封面可见性、有限循环与快速关闭真机验收 |
 | EXP-001 | 独立 LSPosed 模块验证 QQ 原生表情面板、EmoRepo IPC 和图片菜单接点 | `experiments/standalone-lsposed.md` | verified | QAux 禁用时，LSPosed 独立加载、原生面板 Hook、QQ UID 读取 34 个表情包、自定义图片菜单及 `PicElement` 提取均已真机通过 |
@@ -24,7 +24,7 @@
 | DATA-006 | 最近使用按设备文件保存、按安全路径段自由命名、改名和限制数量 | `protocol/recent-csv.md` | verified | `RecentUsageRepository`、`RecentUsageRepositoryTest` |
 | DATA-007 | 根目录 `index.jsonl` 控制 App 和 QAux 的表情包顺序 | `protocol/root-index-jsonl.md` | verified | `RootIndexJsonlCodec`、`EmoticonRepository`、`ProtocolConflictResolver`；编解码/仓库/JGit 冲突测试和 QAux 真机顺序验收 |
 | DATA-008 | 根索引可由用户显式标记默认折叠包，普通组和折叠组分别保持行序 | `protocol/root-index-jsonl.md` | verified | `PackIndexRecord`、`RootIndexJsonlCodec`、`EmoticonRepository`、`ProtocolConflictResolver`；编解码、仓库持久化和三方合并 JVM 测试，KTS 保留字段测试及 App 真机写入验收 |
-| GIT-001 | Android 使用 JGit | `decisions/0003-git-and-storage.md` | verified | `JGitRepositoryService`、`JGitRepositoryServiceTest`、`GitHubProxyIntegrationTest`；private GitHub 真机 clone/push/二次 clone 验收 |
+| GIT-001 | Android 使用 JGit | `decisions/0003-git-and-storage.md` | verified | `JGitRepositoryService`、`JGitRepositoryServiceTest`；JVM bare 远端集成测试及 GitHub 真机 clone/push/二次 clone 验收 |
 | AUTH-001 | HTTPS Token 使用 Android Keystore 保护且不回显 | `git/authentication.md` | verified | `KeystoreTokenStore`；Android 真机密文写入/清除验收 |
 | SYNC-001 | 表情修改触发同步 | `git/sync.md` | implemented | `GitSyncScheduler`、`EmoRepoState.manage`；Android 网络任务待验证 |
 | SYNC-002 | 使用记录默认最多等待 30 分钟 | `git/sync.md` | confirmed | — |
@@ -41,7 +41,7 @@
 | UI-006 | 多选模式显式进入后才显示多选框，关闭时清空选择 | `ui/app.md` | verified | `PackManagerScreen`、`SelectionTest`；Android 真机选择模式验收 |
 | UI-007 | 列表/平铺使用仅含图标的 Material 3 单选分段按钮组 | `ui/app.md` | verified | `PackLayoutSelector`；Android 真机切换验收 |
 | UI-008 | 表情包内固定四列并提供可分页、缩放和拖动的全屏预览 | `ui/app.md` | implemented | `FullScreenPreview`；Android 四列/分页/双击缩放/拖动/GIF 验收，双指待用户确认 |
-| UI-009 | 首次使用通过三步引导完成必要仓库、身份和设备配置 | `ui/app.md` | implemented | `OnboardingScreen`；Android 引导和校验验收，HTTPS 克隆待联网验证 |
+| UI-009 | 首次使用通过四步引导完成仓库、身份设备、克隆与可选应用接入/无障碍配置，并提供 Git 仓库准备说明与空库导入提示 | `ui/app.md`、`architecture/accessibility-overlay.md` | implemented | `OnboardingScreen`、`AppIntegrationSection`、`PackListScreen`、`PackManagerScreen`、`SettingsScreen`；仓库/身份校验、接入即改即存与空态引导已实现，真机全流程待验收 |
 | UI-010 | 设置页只展示并修改已经接入实际行为的配置 | `ui/app.md` | implemented | `SettingsScreen`、`SettingsStore`；Android 保存和 Token 验收，网络同步待验证 |
 | UI-011 | 图片导入支持多选并在写入前二次确认目标和数量 | `ui/app.md` | verified | `ImportConfirmationDialog`；Android 双文件选择/取消不写入验收 |
 | UI-012 | 主页布局切换位于内容首行，卡片使用紧凑封面和底部信息条 | `ui/app.md` | verified | `PackLayoutSelector`、`PackGridLayout`；Android 列表/平铺验收 |
@@ -92,3 +92,8 @@
 | HOOK-012 | QQ 聊天图片和表情的大图预览长按抽屉增加“添加到 EmoRepo”，只导入当前显示原图并复用既有确认流程 | `architecture/qq-panel.md` | verified | `QqPreviewImportHook`、`EmoRepoMessageMenuHook`；QQ 9.1.70“洛”中新版图片操作行、旧式表情操作行、图标、原图解析、目标窗、取消无写入及无崩溃真机通过 |
 | SYNC-008 | 表情修改采用 10 秒尾沿防抖，运行中同步不被新修改取消，后续修改按代次合并且不被旧轮完成标记清除 | `git/sync.md`、`android/runtime.md` | implemented | `GitSyncScheduler`、`GitSyncWorker`、`ModificationSyncState`、`ModificationSyncStore`；3 项状态/边界 JVM 测试及源码类型检查通过；0.6.3 Dev/Release CI 完整 JVM 测试和生产签名构建通过；Android WorkManager 调度及进程恢复待真机验收 |
 | HOOK-013 | QQ 连续添加时目标准备不排在预览下载、导入 IPC 或 Git 写入锁等待之后 | `architecture/qq-panel.md`、`git/sync.md` | implemented | `QqImportTaskQueues`、`EmoRepoMessageMenuHook`、`QqImportTaskQueuesTest`；2 项队列并发测试，连同既有仓库测试共 29 项 JVM 测试通过；真实 JGit STAGE 暂停期间查询约 1 ms，补提交/push 和独立克隆原图字节通过；0.6.3 APK 已签名发布并校验，QQ 真机待验收 |
+| OVERLAY-001 | 按应用独立配置接入模式（QQ 关闭/LSPosed/无障碍，微信 关闭/无障碍）及悬浮窗唤起方式（常驻悬浮球/下拉控制中心单次展开），设置页即改即存且首次引导含可选接入向导，QQ 非 LSPosed 模式停用全部 QQ LSPosed 能力 | `architecture/accessibility-overlay.md`、`ui/app.md` | implemented | `AppSettings`、`SettingsStore`、`EmoRepoContentProvider`、`QqLspModeGate`、`AppIntegrationSection`、`OnboardingScreen`、`SettingsScreen`、`AppSettingsTest`；全量 JVM 测试与生产签名构建通过，`pad` 设置页 UI 与 QQ 切无障碍后长按不弹 LSPosed 面板已真机验证，首次向导第 4 步与 QQ 切回 LSPosed 恢复待验证 |
+| OVERLAY-002 | 抽离共享表情面板核心供 QQ LSPosed 与 App 无障碍悬浮窗复用，App 进程直读私有仓库与本地缩略图缓存并共用 3–8 列设置 | `architecture/accessibility-overlay.md`、`architecture/overview.md` | verified | `SharedEmoticonPanelController`、`PanelModels`、`PanelFirstFrameCache`、`LocalPanelBackend`、`EmoRepoPanelDialog`；全量 JVM 测试通过，`pad` 微信/QQ 悬浮窗直读 41 包、首帧预加载、薯条 GIF 颜色与最近使用实时更新真机验收通过 |
+| OVERLAY-003 | 使用无障碍专属浮层实现仅在目标应用前台显示的贴边悬浮球（默认显示 `😀`，支持自定义 1–2 个文字或 Emoji，内置 Google Noto Color Emoji 统一渲染）与下拉控制中心快捷磁贴单次展开，发送/关闭后按模式收起 | `architecture/accessibility-overlay.md` | implemented | `EmoRepoAccessibilityService`、`FloatingBallOverlay`、`EmoRepoApplication`、`EmoRepoQuickTileService`、`ShadeCollapseActivity`、`AppIntegrationSection`、`AppSettingsTest`；`pad` 微信/QQ 前台悬浮球显隐、贴边持久化、自定义 Emoji（`🥹`）以 Google Noto Color Emoji 渲染及展开/发送收起均已真机验证，系统下拉控制中心手动添加点击磁贴待真机点选确认 |
+| OVERLAY-004 | QQ 无障碍通过 `FileProvider` 跨应用拖放原地发送静图与 GIF（零相册写入），成功后写 `recent/<deviceId>.csv` 并同步 | `architecture/accessibility-overlay.md` | verified | `DragAndDropSender`、`TargetWindowLocator`、`OverlayCoreTest`；`pad` QQ `9.3.80` `test` 群静图 `643 ms`、GIF `622 ms` 原地发出（GIF 自动播放、零相册写入）并写最近使用触发同步真机通过 |
+| OVERLAY-005 | 微信无障碍静态图走临时图片跨应用拖放，GIF 走优化版无障碍截屏校验草稿 + 相册全自动发送真 `[动画表情]`（跳过相册首帧比对、兼容横竖屏转场时序与单次勾选补点兜底、无障碍浮层状态提示条、有草稿即拦截提示），成功后写 `recent/<deviceId>.csv` 并延迟清理临时图 | `architecture/accessibility-overlay.md` | verified | `WeChatGifAutoSender`、`WeChatVisualDetector`、`OverlayStatusBanner`、`MediaStoreStager`、`DragAndDropSender`、`OverlayCoreTest`；`pad` 微信 `8.0.80` 群聊 `1145` 横屏静图 `725 ms`/GIF 热态 `1096–1123 ms`、竖屏静图 `682 ms`/GIF 冷 `1833 ms` 热 `1393 ms`（零兜底截屏）、有草稿 `199 ms` 拦截、浮层提示条展示与 5 秒后临时目录零残留均已真机通过 |

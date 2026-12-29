@@ -6,4 +6,11 @@
         <item name="android:navigationBarColor">#FAF8FF</item>
         <item name="android:statusBarColor">#FAF8FF</item>
     </style>
+
+    <style name="Theme.EmoRepo.Transparent" parent="android:style/Theme.Translucent.NoTitleBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
 </resources>

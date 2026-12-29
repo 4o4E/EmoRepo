@@ -28,7 +28,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.e404.emorepo.config.AppSettings
 import top.e404.emorepo.BuildConfig
+import top.e404.emorepo.config.OverlayTriggerMode
+import top.e404.emorepo.config.QqIntegrationMode
 import top.e404.emorepo.config.SettingsStore
+import top.e404.emorepo.config.WechatIntegrationMode
 import top.e404.emorepo.protocol.pack.PackIndexRecord
 import top.e404.emorepo.config.SetupInput
 import top.e404.emorepo.config.SyncStatus
@@ -44,6 +47,7 @@ import top.e404.emorepo.git.GitMaintenanceScheduler
 import top.e404.emorepo.git.RepositoryStorageStats
 import top.e404.emorepo.git.JGitRepositoryService
 import top.e404.emorepo.ipc.EmoRepoIpcContract
+import top.e404.emorepo.overlay.EmoRepoAccessibilityService
 import top.e404.emorepo.repository.EmoticonPack
 import top.e404.emorepo.repository.EmoticonRepository
 import top.e404.emorepo.repository.ImportCandidate
@@ -106,6 +110,8 @@ class EmoRepoState(
         settings.setupComplete && File(repositoryDirectory, ".git").isDirectory,
     )
     var busy by mutableStateOf(false)
+        private set
+    var postSetupGuidePending by mutableStateOf(false)
         private set
     var message by mutableStateOf<String?>(null)
         private set
@@ -221,9 +227,10 @@ class EmoRepoState(
             result.onSuccess { (configured, loadedPacks) ->
                 settings = configured
                 repositoryReady = true
+                postSetupGuidePending = true
                 GitSyncScheduler.updatePeriodic(context, configured)
                 packs = loadedPacks
-                message = "仓库克隆完成"
+                message = null
                 DiagnosticLogger.info(
                     "setup",
                     "clone_succeeded",
@@ -245,6 +252,51 @@ class EmoRepoState(
                 message = error.message ?: "仓库克隆失败"
             }
             busy = false
+        }
+    }
+
+    fun finishPostSetupGuide() {
+        postSetupGuidePending = false
+        message = null
+    }
+
+    /** 应用接入与悬浮窗属于 App 本地配置，不写 Git 仓库，切换后立即保存并刷新无障碍浮层。 */
+    fun updateIntegrationSettings(
+        qqMode: QqIntegrationMode,
+        wechatMode: WechatIntegrationMode,
+        qqTrigger: OverlayTriggerMode,
+        wechatTrigger: OverlayTriggerMode,
+    ) {
+        val updated = settings.copy(
+            qqIntegrationMode = qqMode,
+            wechatIntegrationMode = wechatMode,
+            qqOverlayTriggerMode = qqTrigger,
+            wechatOverlayTriggerMode = wechatTrigger,
+        ).validated()
+        settings = updated
+        scope.launch {
+            withContext(Dispatchers.IO) { settingsStore.save(updated) }
+            EmoRepoAccessibilityService.refreshFromSettings()
+            DiagnosticLogger.info(
+                "settings",
+                "integration_saved",
+                fields = mapOf(
+                    "qqMode" to qqMode.name,
+                    "wechatMode" to wechatMode.name,
+                ),
+            )
+        }
+    }
+
+    /** 悬浮球显示内容属于 App 本地配置，校验通过后立即保存并原地刷新悬浮球显示。 */
+    fun updateFloatingBallLabel(label: String) {
+        val updated = settings.copy(floatingBallLabel = label).validated()
+        if (updated.floatingBallLabel == settings.floatingBallLabel) return
+        settings = updated
+        scope.launch {
+            withContext(Dispatchers.IO) { settingsStore.save(updated) }
+            EmoRepoAccessibilityService.refreshFromSettings()
+            DiagnosticLogger.info("settings", "floating_ball_label_saved")
         }
     }
 
@@ -279,6 +331,7 @@ class EmoRepoState(
                 val recentFilesMayHaveChanged = valid.deviceId != settings.deviceId ||
                     valid.recentMaximumRecords != settings.recentMaximumRecords
                 settings = valid
+                EmoRepoAccessibilityService.refreshFromSettings()
                 GitSyncScheduler.updatePeriodic(context, valid)
                 if (recentFilesMayHaveChanged) GitSyncScheduler.requestAfterModification(context)
                 message = "设置已保存"

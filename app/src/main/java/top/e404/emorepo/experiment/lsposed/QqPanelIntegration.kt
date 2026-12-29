@@ -39,6 +39,7 @@ internal object QqPanelIntegration {
                 object : XC_MethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
                         val activity = param.args.firstOrNull() as? Activity ?: return
+                        QqLspModeGate.refreshAsync(activity)
                         ensureInstalled(activity, hostClassLoader)
                     }
                 },
@@ -201,6 +202,10 @@ internal object QqPanelIntegration {
             view is ImageButton && resourceName?.contains("emo", ignoreCase = true) == true
         if (!isEmoji) return
         view.setOnLongClickListener { clicked ->
+            if (!QqLspModeGate.isLsposedEnabled(clicked.context)) {
+                log("QQ 当前未启用 LSPosed 模式，跳过长按表情面板")
+                return@setOnLongClickListener false
+            }
             val contact = QqSessionTracker.currentContact(clicked.context)
             if (contact == null) {
                 Toast.makeText(clicked.context, "尚未取得当前 QQ 会话，请重新进入聊天", Toast.LENGTH_SHORT).show()

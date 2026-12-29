@@ -53,12 +53,12 @@ class EmoRepoContentProvider : ContentProvider() {
         sortOrder: String?,
     ): Cursor {
         callerVerifier.enforceAllowedCaller()
-        requireReadyRepository()
         val match = URI_MATCHER.match(uri)
         DiagnosticLogger.debug("provider", "query", fields = mapOf("route" to match))
+        if (match == MATCH_PANEL_CONFIGURATION) return queryPanelConfiguration()
+        requireReadyRepository()
         return when (match) {
             MATCH_REVISION -> queryRevision()
-            MATCH_PANEL_CONFIGURATION -> queryPanelConfiguration()
             MATCH_PACKS -> queryPacks()
             MATCH_ITEMS -> queryItems(uri)
             else -> throw IllegalArgumentException("不支持的 EmoRepo 查询 URI：$uri")
@@ -385,11 +385,14 @@ class EmoRepoContentProvider : ContentProvider() {
     }
 
     private fun queryPanelConfiguration(): Cursor = MatrixCursor(
-        arrayOf(EmoRepoIpcContract.COLUMN_PANEL_COLUMNS),
+        arrayOf(
+            EmoRepoIpcContract.COLUMN_PANEL_COLUMNS,
+            EmoRepoIpcContract.COLUMN_QQ_INTEGRATION_MODE,
+        ),
         1,
     ).apply {
         val settings = SettingsStore(requireNotNull(context).applicationContext).load()
-        addRow(arrayOf(settings.qqPanelColumns))
+        addRow(arrayOf<Any>(settings.qqPanelColumns, settings.qqIntegrationMode.name))
     }
 
     private fun queryPacks(): Cursor = MatrixCursor(PACK_COLUMNS).apply {

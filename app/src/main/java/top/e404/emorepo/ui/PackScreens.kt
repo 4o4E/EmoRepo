@@ -131,6 +131,24 @@ fun PackListScreen(
             }
         }
         Spacer(Modifier.height(4.dp))
+        if (displayedPacks.isEmpty() && draftArrangement == null) {
+            Card(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text("开始导入表情", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "先点击下方「新建表情包」创建分组，进入分组后点击首格「+」即可从系统相册批量导入图片和 GIF。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
 
         PackCollection(
                 packs = displayedPacks,

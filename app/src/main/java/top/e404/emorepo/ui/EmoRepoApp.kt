@@ -39,7 +39,7 @@ fun EmoRepoApp() {
         state.onForeground()
         onPauseOrDispose { }
     }
-    if (state.setupRequired) {
+    if (state.setupRequired || state.postSetupGuidePending) {
         Surface(Modifier.fillMaxSize()) { OnboardingScreen(state) }
         return
     }

@@ -34,9 +34,9 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
-import top.e404.emorepo.config.SyncPhase
-import top.e404.emorepo.config.MaintenancePhase
 import top.e404.emorepo.BuildConfig
+import top.e404.emorepo.config.MaintenancePhase
+import top.e404.emorepo.config.SyncPhase
 import top.e404.emorepo.update.AppUpdatePhase
 
 @Composable
@@ -207,7 +207,25 @@ fun SettingsScreen(state: EmoRepoState, onBack: () -> Unit) {
             }
         }
         item {
-            SettingsCard("QQ 面板") {
+            SettingsCard("应用接入与悬浮窗") {
+                Text(
+                    "无 Root / LSPosed 环境或使用微信时可开启无障碍悬浮窗；以下选项切换后立即生效。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                AppIntegrationSection(
+                    qqIntegrationMode = current.qqIntegrationMode,
+                    wechatIntegrationMode = current.wechatIntegrationMode,
+                    qqOverlayTriggerMode = current.qqOverlayTriggerMode,
+                    wechatOverlayTriggerMode = current.wechatOverlayTriggerMode,
+                    floatingBallLabel = current.floatingBallLabel,
+                    onUpdate = state::updateIntegrationSettings,
+                    onFloatingBallLabelChange = state::updateFloatingBallLabel,
+                )
+            }
+        }
+        item {
+            SettingsCard("表情面板") {
                 Text("每行 $qqPanelColumns 个表情")
                 Slider(
                     value = qqPanelColumns.toFloat(),
@@ -215,7 +233,7 @@ fun SettingsScreen(state: EmoRepoState, onBack: () -> Unit) {
                     valueRange = 3f..8f,
                     steps = 4,
                 )
-                Text("增加列数会缩小单元格，并在同一屏显示更多表情。")
+                Text("同时作用于 QQ LSPosed 面板与无障碍悬浮窗面板。")
             }
         }
         item {

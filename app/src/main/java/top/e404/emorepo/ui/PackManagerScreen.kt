@@ -261,6 +261,24 @@ private fun PackManager(
                 TextButton(onClick = onDelete, enabled = selected.isNotEmpty()) { Text("删除") }
             }
         }
+        if (records.isEmpty() && !editing) {
+            Card(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text("导入第一批表情", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "点击下方首格「+」从相册或文件多选图片和 GIF，确认后会自动保存并同步到 Git 仓库。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
         LazyVerticalGrid(
             columns = GridCells.Fixed(4),
             contentPadding = PaddingValues(8.dp),
