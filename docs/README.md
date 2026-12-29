@@ -26,6 +26,7 @@
 20. [`release/in-app-updates.md`](release/in-app-updates.md)：App 内检查、下载、校验和安装 GitHub Release。
 21. [`git/storage-maintenance.md`](git/storage-maintenance.md)：Android 本地浅克隆、空间阈值和安全 GC。
 22. [`architecture/accessibility-overlay.md`](architecture/accessibility-overlay.md)：QQ 与微信无障碍悬浮窗、按应用模式、控制中心磁贴与全自动发送。
+23. [`architecture/cross-platform-patterns.md`](architecture/cross-platform-patterns.md)：跨平台通用工程规范（共享面板解耦、单帧透明 GIF89a 表情转换、GUI 自动化投递、Hook 防漂移、统一遥测协议与开源发布约定）。
 
 ## 状态
 
