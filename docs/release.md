@@ -1,0 +1,50 @@
+# 构建发布与 App 内更新
+
+- 状态：`verified`
+- 更新：2026-12-29
+
+## CI 构建渠道与固定生产签名
+
+EmoRepo 仅维护 `dev` 与 `release` 两个构建渠道，统一应用 ID `top.e404.emorepo` 与固定生产签名证书（`SHA-256 = 95aea64497d6e79e56a29d77624f876d27e5ad1c7d0fc867932cc7f556268022`），均产出 `universal`、`arm64-v8a`、`armeabi-v7a`、`x86`、`x86_64` 五个 APK：
+
+- **`dev`（`android-dev.yml`）**：普通分支 push 或手动触发；运行 JVM 单测、构建可调试 APK、生成 `SHA256SUMS` 并上传保留 14 天的 Actions Artifact，不创建 GitHub Release。版本号 `<baseVersion>-dev.<run>.<sha>`，版本码与 `baseVersion` 一致以允许与同版本正式包互相覆盖。
+- **`release`（`android-release.yml`）**：仅严格匹配 `v<major>.<minor>.<patch>` 标签（必须指向默认分支提交且与 `version.properties` 一致）触发；运行 JVM 单测、构建不可调试正式包、逐包校验 v2 签名证书、生成 `SHA256SUMS` 与 `release-index.json` 并发布 GitHub Release。版本码公式 `major * 1_000_000 + minor * 1_000 + patch`（`minor/patch < 1000`）。
+
+### 构建基线与 Secrets
+
+- 固定 `compileSdk=36`、`targetSdk=36`、`minSdk=24`、Compose BOM `2026.06.01`、AndroidX Core `1.17.0`。
+- **必需签名 Secrets**：`RELEASE_KEYSTORE_BASE64`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD`（本地可使用被 `.gitignore` 忽略的 `local-signing.properties`）；缺失或证书指纹不匹配在 Gradle 配置期直接失败。
+- **可选遥测 Secrets**：`TELEMETRY_ENDPOINT`、`TELEMETRY_INGEST_KEY`（本地对应 `local-telemetry.properties`），未配置时静默停用上报，不影响第三方源码构建。
+
+## `release-index.json` 更新索引
+
+每个正式 Release 附带 UTF-8 `release-index.json`，稳定匿名地址为：
+
+```text
+https://github.com/4o4E/EmoRepo/releases/latest/download/release-index.json
+```
+
+固定包含 `schemaVersion=1`、`applicationId`、`channel="release"`、`tag`、`versionName`、`versionCode`、`minimumSdk`、`commit`、`publishedAt`、`releaseUrl`、`signingCertificateSha256` 及按 `universal / arm64-v8a / armeabi-v7a / x86 / x86_64` 排序的 `artifacts[]`（每项含 `abi / fileName / size / sha256 / downloadUrl`）。
+
+## App 内匿名更新流程
+
+- **手动触发**：仅在「软件设置 → 软件更新」点击「检查更新」时请求 GitHub，不做后台轮询或启动弹窗。
+- **完全匿名隔离**：检查最新非 draft / 非 prerelease Release 与下载 APK 全程不携带任何 Git Token 或 `Authorization` 头；手动限制重定向目标为 HTTPS，不将签名临时 URL 写入日志。
+- **多重校验**：
+  1. 校验索引 `schemaVersion / applicationId / channel / versionCode / signingCertificateSha256`；
+  2. 按 `Build.SUPPORTED_ABIS` 顺序匹配专用 ABI，否则回退 `universal`；
+  3. 流式写入 `cache/updates/*.part`（上限 256 MiB），校验精确字节数与 SHA-256 后原子改名为 `.apk`；
+  4. 用 `PackageManager` 校验 APK 包名与签名证书必须等于编译期固化的生产证书摘要，且当前已安装 App 也须为同一生产签名（绝不建议用户卸载以防丢失私有仓库）；
+  5. 检查 `canRequestPackageInstalls()` 后通过非导出 `FileProvider` 临时只读 URI 调起系统 `ACTION_INSTALL_PACKAGE` 确认页。
+
+## 正式版本发布记录
+
+| 版本 | VersionCode | 标签提交 | Release CI Run | 核心交付与验收摘要 |
+|---|---:|---|---|---|
+| `v0.7.2` | 7002 | `15d12ec` | `52508759061` | QQ/微信无障碍独立「静图转 GIF 发送」开关与透明 `GIF89a` 本地缓存（`pad` 真机验收通过）、拖放锚点首帧绘制等待与重试加固、QQ `9.3.85` 符号定位修复、Manifest 包可见性补全（154 项单测通过） |
+| `v0.7.1` | 7001 | `0892f60` | `52488932805` | QQ 悬浮球发送后稳定性修复、手机微信相册 `WindowInsets` 适配与像素自校准/严格终态校验、全链路脱敏遥测与 CI Secrets 注入（151 项单测通过） |
+| `v0.7.0` | 7000 | `329b218` | `52470070293` | QQ/微信无障碍悬浮窗模式、共享表情面板、Google Noto Color Emoji 自定义悬浮球、四步新手引导与空库导入提示（`pad` 全流程真机验收通过） |
+| `v0.6.4` | 6004 | `2d2cbef` | `45768473169` | 表情批量跨包移动草稿编辑、主页列表/平铺长按拖动排序 |
+| `v0.6.3` | 6003 | `6da9a00` | `38036441407` | 表情修改 10 秒尾沿防抖与运行中同步代次合并、QQ 连续添加任务队列隔离 |
+| `v0.6.0–0.6.2` | 6000–6002 | `f82efc9`..`f1677da` | `33588717961`..`33627983636` | Android 新克隆 `depth=5` 浅历史、空间阈值安全 GC、QQ 大图预览导入抽屉 |
+| `v0.1.0–0.5.2` | 1000–5002 | `35eb4ba`..`0.5.2` | `33035704550`.. | 基础 Git 仓库管理、独立 QQ LSPosed 面板与导入、固定生产签名、匿名 App 内更新、无损缩略图与首帧 v3 色彩修复 |

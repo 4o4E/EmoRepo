@@ -1,43 +1,29 @@
 # 文档索引
 
-本文档集是 EmoRepo 行为的权威来源。根 `README.md` 只做项目入口，不重复协议和算法。
+本文档集是 EmoRepo 行为的权威来源，采用扁平单层结构（1 文件对应 1 子系统）。根 [`README.md`](../README.md) 只做项目入口，不重复协议和算法细节。
 
-## 阅读顺序
+## 文档列表
 
-1. [`scope.md`](scope.md)：范围和非目标。
-2. [`architecture/overview.md`](architecture/overview.md)：组件边界和进程关系。
-3. [`protocol/repository.md`](protocol/repository.md)：仓库目录。
-4. [`protocol/root-index-jsonl.md`](protocol/root-index-jsonl.md)：表情包顺序。
-5. [`protocol/index-jsonl.md`](protocol/index-jsonl.md)：表情索引。
-6. [`protocol/recent-csv.md`](protocol/recent-csv.md)：最近使用记录。
-7. [`git/sync.md`](git/sync.md)：触发器和同步流水线。
-8. [`git/conflicts.md`](git/conflicts.md)：自动冲突处理。
-9. [`architecture/qaux-integration.md`](architecture/qaux-integration.md)：QAux 加载和 Provider 边界。
-10. [`android/runtime.md`](android/runtime.md)：私有存储、IPC 和后台任务。
-11. [`ui/app.md`](ui/app.md)：App 页面和状态。
-12. [`management/emoticons.md`](management/emoticons.md)：表情管理操作。
-13. [`management/persistence.md`](management/persistence.md)：管理写入和中断恢复。
-14. [`release/ci-and-updates.md`](release/ci-and-updates.md)：CI 渠道、签名、标签发布和更新索引。
-15. [`traceability.md`](traceability.md)：确认和实现状态。
-16. [`experiments/standalone-lsposed.md`](experiments/standalone-lsposed.md)：独立 Hook QQ 的隔离能力验证。
-17. [`decisions/0005-standalone-lsposed.md`](decisions/0005-standalone-lsposed.md)：独立 LSPosed QQ 适配决策。
-18. [`architecture/qq-panel.md`](architecture/qq-panel.md)：QQ 长按入口、EmoRepo 面板、发送和导入闭环。
-19. [`diagnostics/logging.md`](diagnostics/logging.md)：文件日志、脱敏、轮转、同步恢复和导出诊断包。
-20. [`release/in-app-updates.md`](release/in-app-updates.md)：App 内检查、下载、校验和安装 GitHub Release。
-21. [`git/storage-maintenance.md`](git/storage-maintenance.md)：Android 本地浅克隆、空间阈值和安全 GC。
-22. [`architecture/accessibility-overlay.md`](architecture/accessibility-overlay.md)：QQ 与微信无障碍悬浮窗、按应用模式、控制中心磁贴与全自动发送。
-23. [`architecture/cross-platform-patterns.md`](architecture/cross-platform-patterns.md)：跨平台通用工程规范（共享面板解耦、单帧透明 GIF89a 表情转换、GUI 自动化投递、Hook 防漂移、统一遥测协议与开源发布约定）。
+1. [`architecture.md`](architecture.md)：产品范围、进程与模块边界、Android 私有存储、受控 `ContentProvider` IPC 与后台调度。
+2. [`protocol.md`](protocol.md)：仓库目录、根目录 `index.jsonl`、包内 `index.jsonl` 与设备最近使用 CSV 协议。
+3. [`git-sync.md`](git-sync.md)：HTTPS 认证、JGit 锁隔离、10 秒尾沿防抖、同步流水线、三方冲突合并与本地浅历史空间维护。
+4. [`app-ui.md`](app-ui.md)：Compose Material 3 页面导航、四步引导、表情管理与草稿编辑、全屏预览、无损缩略图缓存与原子持久化。
+5. [`qq-lsposed.md`](qq-lsposed.md)：独立 QQ LSPosed 动态符号定位、共享表情面板渲染、原文件与首帧缓存、表情发送与反向导入。
+6. [`accessibility-overlay.md`](accessibility-overlay.md)：QQ / 微信无障碍悬浮窗、悬浮球与快捷磁贴、自动发送引擎及静图转 GIF 缓存。
+7. [`diagnostics.md`](diagnostics.md)：本地脱敏轮转日志、诊断 ZIP 导出与跨端统一全链路遥测事件协议。
+8. [`release.md`](release.md)：`dev` / `release` CI 构建、固定生产签名、`release-index.json`、匿名 App 内更新与版本发布记录。
+9. [`cross-platform-patterns.md`](cross-platform-patterns.md)：跨平台通用工程规范（宿主端口解耦、单帧透明 `GIF89a`、GUI 自动化原则、Hook 防漂移与开源发布约定）。
+10. [`traceability.md`](traceability.md)：当前有效需求的文档权威与实现/验收追踪表。
 
-## 状态
+## 状态含义
 
 - `draft`：内容未完成。
-- `needs-confirmation`：方案完整，但含待用户确认的行为；不可实现。
-- `confirmed`：用户已确认，可以实现。
-- `implemented`：已有实现，验证尚未完成。
-- `verified`：对应验收已通过。
+- `needs-confirmation`：方案完整但含待确认行为，不可实现。
+- `confirmed`：用户已确认，可以实施。
+- `implemented`：代码与单元测试已完成，真机验收待补齐。
+- `verified`：已通过对应单元测试与真机/线上验收。
 
-## 当前需要确认
+## 当前待确认 / 待跟进
 
-核心协议、单仓库、Git 认证、同步、冲突、IPC 和 App UI 基线已确认。尚未确认的内容只阻塞对应功能：
-
-- 系统通知和卸载前警告的具体 UI。
+- 存在未推送提交时的卸载前提示与系统通知 UI（待实现前确认）。
+- 手机微信新版 `LocalMediaPickerUI` 适配（待结合真机整屏截图补齐）。
