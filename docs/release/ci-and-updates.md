@@ -231,3 +231,9 @@ https://github.com/4o4E/EmoRepo/releases/latest/download/release-index.json
 - 标签 `v0.7.1` 指向 `0892f60f0394697b1c7b1f2f097853c804ff700f`；[release run `52488932805`](https://github.com/4o4E/EmoRepo/actions/runs/52488932805) 与配套 [main dev run `52488933039`](https://github.com/4o4E/EmoRepo/actions/runs/52488933039) 均通过 151 项 JVM 单测、五个生产签名 APK 构建、v2 签名证书 SHA-256 校验、更新索引生成与 GitHub Release 发布。
 - 匿名访问 `releases/latest/download/release-index.json` 返回 `v0.7.1`、`versionCode=7001`、提交 `0892f60f0394697b1c7b1f2f097853c804ff700f`、证书摘要 `95aea64497d6e79e56a29d77624f876d27e5ad1c7d0fc867932cc7f556268022` 及 universal、arm64-v8a、armeabi-v7a、x86、x86_64 五个正式包资产；`draft=false`、`prerelease=false`。
 - 本版包含 QQ 发送后悬浮球稳定性修复、手机端微信 GIF 相册 `WindowInsets` 适配与兜底像素自校准/严格聊天窗口成功判定，以及通过 CI Secrets 注入凭证的全链路脱敏诊断与调试上报（异常实时 + 成功批量）；上述修复与遥测客户端已完成 JVM 单测、CI 签名构建与 Cloudflare 接收端实测验证，手机真机端到端待用户实测验收。
+
+## 2026-12-29 0.7.2 release 验收
+
+- 标签 `v0.7.2` 指向 `15d12ecfe8217c158182934a2e69879ad6847b03`；[release run `52508759061`](https://github.com/4o4E/EmoRepo/actions/runs/52508759061) 与配套 [main dev run `52508756869`](https://github.com/4o4E/EmoRepo/actions/runs/52508756869) 均通过 154 项 JVM 单测、五个生产签名 APK 构建、v2 签名证书 SHA-256 校验、更新索引生成与 GitHub Release 发布。
+- 匿名访问 `releases/latest/download/release-index.json` 返回 `v0.7.2`、`versionCode=7002`、提交 `15d12ecfe8217c158182934a2e69879ad6847b03`、证书摘要 `95aea64497d6e79e56a29d77624f876d27e5ad1c7d0fc867932cc7f556268022` 及 universal、arm64-v8a、armeabi-v7a、x86、x86_64 五个正式包资产；`draft=false`、`prerelease=false`。
+- 本版包含 QQ/微信无障碍各自独立的「静图转 GIF 发送」开关与纯 Kotlin 透明 `GIF89a` 本地缓存编码器（已在 `pad` 实测单帧 `GIF89a` 微信发成白底 `[动画表情]`、QQ 拖放与真多帧 GIF 渲染一致）、跨应用拖放锚点首帧绘制等待与落空重试加固、QQ `9.3.85` LSPosed 聊天输入栏符号定位冲突修复，以及 Manifest 微信/QQ 包可见性查询声明；QQ `9.3.85` LSPosed 修复与手机微信新版 `LocalMediaPickerUI` 适配待用户在手机端实测反馈。
