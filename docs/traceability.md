@@ -1,6 +1,6 @@
 # 需求追踪
 
-- 更新：2026-12-29
+- 更新：2026-12-30
 
 状态含义见 [`README.md`](README.md)。仅保留当前有效需求。
 
@@ -27,3 +27,4 @@
 | DIAG-001 | 本地脱敏 JSONL 轮转日志、同步阶段异常与陈旧锁恢复、脱敏诊断 ZIP 导出 | [`diagnostics.md`](diagnostics.md) | verified | `DiagnosticLogger`、`DiagnosticLogStore`、`DiagnosticSanitizer`、`DiagnosticExporter` 及真机验收 |
 | DIAG-002 | 跨端统一全链路脱敏遥测上报（成功与失败均上报、含完整阶段与脱敏错误/崩溃栈；异常实时 + 成功批量；本地忽略文件与 CI Secrets 注入；默认开启开关） | [`diagnostics.md`](diagnostics.md)、[`cross-platform-patterns.md`](cross-platform-patterns.md) | verified | `TelemetryCoordinator`、`TelemetryQueueStore`、`TelemetryReporter`、`TelemetryCoordinatorTest`；Cloudflare Workers + D1 与一加手机 `0.7.1` 实机成功/失败全链路入库已验证 |
 | RELEASE-001 | `dev` / `release` 双渠道 CI、固定生产证书签名、五 ABI APK + `SHA256SUMS` + `release-index.json` 与匿名 App 内更新校验安装 | [`release.md`](release.md) | verified | `android-dev.yml`、`android-release.yml`、`GitHubUpdateClient`、`UpdateInstaller`；`v0.7.3` CI 流水线与匿名索引校验通过 |
+| BOT-001 | Node.js QQ 官方机器人私聊收录伴生脚本（WebSocket 私聊收图、一次性内存配对码、启动配置与默认包 fast-fail、按协议入库、无感防抖、三方自动解冲突、全 `.env` 可置空占位符推送与 Commit 文案） | [`qq-bot.md`](qq-bot.md) | verified | `scripts/qqbot/`（`config.js`、`pairing.js`、`protocol.js`、`repository.js`、`git-sync.js`、`qq-api.js`、`qq-gateway.js`、`bot-service.js`、`index.js`、`.env.example`、`README.md`）；11 项 Node 单测/集成测试与 `pad` 真机 QQ 私聊「小克」+ 测试 Git 仓库全链路（一次性配对码、重启免配对、不支持消息、收图无感防抖推送、重复提示、中文包名并发三方合并）验收通过 |

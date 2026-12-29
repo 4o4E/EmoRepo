@@ -1,0 +1,18 @@
+{
+  "name": "emorepo-qqbot",
+  "version": "1.0.0",
+  "private": true,
+  "description": "EmoRepo QQ 官方机器人私聊表情收录脚本",
+  "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "ws": "^8.18.1"
+  }
+}

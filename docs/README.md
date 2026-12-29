@@ -13,7 +13,8 @@
 7. [`diagnostics.md`](diagnostics.md)：本地脱敏轮转日志、诊断 ZIP 导出与跨端统一全链路遥测事件协议。
 8. [`release.md`](release.md)：`dev` / `release` CI 构建、固定生产签名、`release-index.json`、匿名 App 内更新与版本发布记录。
 9. [`cross-platform-patterns.md`](cross-platform-patterns.md)：跨平台通用工程规范（宿主端口解耦、单帧透明 `GIF89a`、GUI 自动化原则、Hook 防漂移与开源发布约定）。
-10. [`traceability.md`](traceability.md)：当前有效需求的文档权威与实现/验收追踪表。
+10. [`qq-bot.md`](qq-bot.md)：面向无障碍用户的 Node.js QQ 官方机器人表情收录伴生脚本（WebSocket 私聊收图、一次性内存配对码、协议入库、无感防抖与三方自动解冲突）。
+11. [`traceability.md`](traceability.md)：当前有效需求的文档权威与实现/验收追踪表。
 
 ## 状态含义
 

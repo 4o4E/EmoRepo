@@ -13,3 +13,7 @@ dist/
 .workspace/
 *.jks
 *.keystore
+scripts/qqbot/node_modules/
+scripts/qqbot/.env
+scripts/qqbot/.qqbot-paired.json
+scripts/qqbot/repo/
