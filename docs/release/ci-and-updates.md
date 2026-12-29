@@ -214,3 +214,9 @@ https://github.com/4o4E/EmoRepo/releases/latest/download/release-index.json
 - 标签 `v0.6.4` 指向 `2d2cbeff4e2559fa32bb1ef9252405776aa5a847`；[release run `45768473169`](https://github.com/4o4E/EmoRepo/actions/runs/45768473169) 完成 JVM 测试、五个生产签名 APK 构建、签名校验和更新索引发布。
 - 公开 `latest` 返回 `v0.6.4`，索引版本码为 `6004`。独立下载的 universal 及四个 ABI 分包与索引、`SHA256SUMS`、GitHub asset 的大小和摘要一致；五包通过 v2 签名校验，包名、版本、SDK、ABI 和正式版非调试标记均匹配。
 - 本版包含批量跨包移动、列表和平铺长按排序。两项功能已用 Pad 上的测试仓库离线副本验收，未测试 QQ 发送。
+
+## 2026-12-29 0.7.0 release 验收
+
+- 标签 `v0.7.0` 指向 `329b2182178b85e261106b13e6ae9c18fb9ca05a`；[release run `52470070293`](https://github.com/4o4E/EmoRepo/actions/runs/52470070293) 与配套 [main dev run `52470066636`](https://github.com/4o4E/EmoRepo/actions/runs/52470066636) 均通过全部 JVM 单测、五个生产签名 APK 构建、v2 签名证书 SHA-256 校验、更新索引生成与 GitHub Release 发布。
+- 匿名访问 `releases/latest/download/release-index.json` 返回 `v0.7.0`、`versionCode=7000`、提交 `329b2182178b85e261106b13e6ae9c18fb9ca05a` 及 universal、arm64-v8a、armeabi-v7a、x86、x86_64 五个正式包资产；`draft=false`、`prerelease=false`。
+- 本版包含 QQ/微信无障碍与悬浮窗模式、共享表情面板、Google Noto Color Emoji 自定义悬浮球、四步新手引导与空库导入提示；已从 GitHub Release 下载 `EmoRepo-0.7.0-arm64-v8a.apk` 覆盖安装到 `pad`，完成清数据从 0 克隆公开仓库、四步引导、新建/导入/排序/跨包移动/删除/重命名/折叠、QQ LSPosed 与无障碍模式发送、微信无障碍静图与动图发送真机验收。
