@@ -90,21 +90,77 @@ class OverlayCoreTest {
     @Test
     fun `estimates first gallery checkbox and bottom-right send button for phone and tablet panes`() {
         val tabletRightPane = IntBox(left = 768, top = 0, right = 2560, bottom = 1600)
-        val tabletLayout = WeChatVisualDetector.estimateGalleryQuickLayout(tabletRightPane, density = 2.125f)
+        val tabletLayout = WeChatVisualDetector.estimateGalleryQuickLayout(
+            win = tabletRightPane,
+            density = 2.125f,
+            statusBarTopPx = 60,
+            navigationBarBottomPx = 68,
+        )
         assertEquals(448, tabletLayout.cellSize)
+        assertEquals(170, tabletLayout.gridTop)
         assertTrue(tabletLayout.checkboxX > 768f && tabletLayout.checkboxX < 768f + 448f)
         assertTrue(tabletLayout.checkboxY > tabletLayout.gridTop && tabletLayout.checkboxY < tabletLayout.gridTop + 448f)
         assertTrue(tabletLayout.sendButtonCenter.first in 2350f..2500f)
-        assertTrue(tabletLayout.sendButtonCenter.second in 1420f..1540f)
+        assertTrue(tabletLayout.sendButtonCenter.second in 1420f..1500f)
 
-        val phoneFull = IntBox(left = 0, top = 0, right = 1080, bottom = 2400)
-        val phoneLayout = WeChatVisualDetector.estimateGalleryQuickLayout(phoneFull, density = 3f)
+        val punchHolePhone = IntBox(left = 0, top = 0, right = 1080, bottom = 2400)
+        val phoneLayout = WeChatVisualDetector.estimateGalleryQuickLayout(
+            win = punchHolePhone,
+            density = 3f,
+            statusBarTopPx = 132,
+            navigationBarBottomPx = 144,
+        )
         assertEquals(270, phoneLayout.cellSize)
-        assertEquals(234, phoneLayout.gridTop)
+        assertEquals(288, phoneLayout.gridTop)
         assertEquals(237.6f, phoneLayout.checkboxX, 0.5f)
-        assertEquals(266.4f, phoneLayout.checkboxY, 0.5f)
+        assertEquals(320.4f, phoneLayout.checkboxY, 0.5f)
         assertEquals(906f, phoneLayout.sendButtonCenter.first, 1f)
-        assertEquals(2214f, phoneLayout.sendButtonCenter.second, 1f)
+        assertEquals(2172f, phoneLayout.sendButtonCenter.second, 1f)
+    }
+
+    @Test
+    fun `detects real gallery gridTop on fallback screenshot and ignores system overlay windows`() {
+        val canvas = SyntheticCanvas(width = 1080, height = 2400, background = rgb(28, 28, 28))
+        // 标题栏左侧关闭按钮与居中标题胶囊不应误触发网格顶边
+        canvas.fillRect(36, 170, 110, 240, rgb(220, 220, 220))
+        canvas.fillRect(380, 160, 700, 255, rgb(64, 64, 64))
+        // 打孔屏状态栏 132px + 微信标题栏至 310px，第一行 4 列图片从 y=310 开始（即使第 1 张较暗也能被同排右侧缩略图检出）
+        canvas.fillRect(270, 310, 1080, 580, rgb(210, 60, 60))
+
+        val detectedTop = WeChatVisualDetector.detectGalleryGridTop(
+            source = canvas,
+            win = IntBox(0, 0, 1080, 2400),
+            density = 3f,
+            statusBarTopPx = 132,
+        )
+        assertEquals(310, detectedTop)
+
+        val qqWindow = WindowCandidate(
+            windowId = 10,
+            packageName = "com.tencent.mobileqq",
+            isApplicationWindow = true,
+            active = true,
+            focused = true,
+            left = 0,
+            top = 0,
+            right = 1080,
+            bottom = 2400,
+        )
+        val dragSystemOverlay = WindowCandidate(
+            windowId = 99,
+            packageName = "android",
+            isApplicationWindow = false,
+            active = true,
+            focused = false,
+            left = 0,
+            top = 0,
+            right = 1080,
+            bottom = 2400,
+        )
+        assertEquals(
+            "com.tencent.mobileqq",
+            TargetWindowLocator.selectTopApplicationPackage(listOf(dragSystemOverlay, qqWindow)),
+        )
     }
 
     @Test
@@ -116,6 +172,7 @@ class OverlayCoreTest {
             source = canvas,
             win = IntBox(0, 0, 1200, 1600),
             density = 2f,
+            navigationBarBottomPx = 64,
         )
         assertNotNull(green)
         assertEquals(1095f, green!!.centerX, 4f)

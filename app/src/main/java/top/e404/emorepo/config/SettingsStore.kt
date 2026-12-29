@@ -2,6 +2,7 @@ package top.e404.emorepo.config
 
 import android.content.Context
 import androidx.core.content.edit
+import java.util.UUID
 import top.e404.emorepo.repository.RecentUsageRepository
 
 enum class SyncPhase {
@@ -82,6 +83,7 @@ class SettingsStore(context: Context) {
             floatingBallLabel = preferences.getString(KEY_FLOATING_BALL_LABEL, null)
                 ?.let { raw -> runCatching { validateFloatingBallLabel(raw) }.getOrNull() }
                 ?: DEFAULT_FLOATING_BALL_LABEL,
+            telemetryEnabled = preferences.getBoolean(KEY_TELEMETRY_ENABLED, true),
         )
     }
 
@@ -103,7 +105,25 @@ class SettingsStore(context: Context) {
             putString(KEY_QQ_OVERLAY_TRIGGER_MODE, valid.qqOverlayTriggerMode.name)
             putString(KEY_WECHAT_OVERLAY_TRIGGER_MODE, valid.wechatOverlayTriggerMode.name)
             putString(KEY_FLOATING_BALL_LABEL, valid.floatingBallLabel)
+            putBoolean(KEY_TELEMETRY_ENABLED, valid.telemetryEnabled)
         }
+    }
+
+    /** 仅用于本地无障碍或遥测开关即时切换，不要求已完成仓库配置。 */
+    fun saveTelemetryEnabled(enabled: Boolean) {
+        preferences.edit(commit = true) {
+            putBoolean(KEY_TELEMETRY_ENABLED, enabled)
+        }
+    }
+
+    fun loadOrCreateTelemetryInstallId(): String {
+        val existing = preferences.getString(KEY_TELEMETRY_INSTALL_ID, null)
+        if (!existing.isNullOrBlank()) return existing
+        val generated = UUID.randomUUID().toString()
+        preferences.edit(commit = true) {
+            putString(KEY_TELEMETRY_INSTALL_ID, generated)
+        }
+        return generated
     }
 
     fun loadFloatingBallPosition(): FloatingBallPosition = FloatingBallPosition(
@@ -183,6 +203,8 @@ class SettingsStore(context: Context) {
         private const val KEY_QQ_OVERLAY_TRIGGER_MODE = "qq_overlay_trigger_mode"
         private const val KEY_WECHAT_OVERLAY_TRIGGER_MODE = "wechat_overlay_trigger_mode"
         private const val KEY_FLOATING_BALL_LABEL = "floating_ball_label"
+        private const val KEY_TELEMETRY_ENABLED = "telemetry_enabled"
+        private const val KEY_TELEMETRY_INSTALL_ID = "telemetry_install_id"
         private const val KEY_FLOATING_BALL_SNAP_RIGHT = "floating_ball_snap_right"
         private const val KEY_FLOATING_BALL_VERTICAL_FRACTION = "floating_ball_vertical_fraction"
         private const val KEY_SYNC_PHASE = "sync_phase"

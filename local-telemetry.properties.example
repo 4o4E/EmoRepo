@@ -1,0 +1,4 @@
+# 可选：用于启用远端诊断与全链路遥测上报；未配置时客户端自动静默禁用上报。
+# 真实文件请复制到 local-telemetry.properties（已被 .gitignore 忽略），勿提交真实 Key。
+endpoint=https://emorepo-report.example.com/v1/reports
+ingestKey=replace-with-write-only-ingest-key

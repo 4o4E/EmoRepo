@@ -20,6 +20,10 @@ import top.e404.emorepo.config.RepositoryMaintenanceStatus
 import top.e404.emorepo.config.SettingsStore
 import top.e404.emorepo.diagnostics.DiagnosticLogger
 import top.e404.emorepo.diagnostics.DiagnosticSanitizer
+import top.e404.emorepo.diagnostics.TelemetryCategories
+import top.e404.emorepo.diagnostics.TelemetryOutcomes
+import top.e404.emorepo.diagnostics.TelemetryReporter
+import top.e404.emorepo.diagnostics.TelemetryStageRecorder
 import top.e404.emorepo.security.KeystoreTokenStore
 
 class GitMaintenanceWorker(
@@ -29,6 +33,7 @@ class GitMaintenanceWorker(
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val store = SettingsStore(applicationContext)
         val manual = inputData.getBoolean(INPUT_MANUAL, false)
+        val recorder = TelemetryStageRecorder()
         store.saveMaintenanceStatus(
             store.loadMaintenanceStatus().copy(
                 phase = MaintenancePhase.RUNNING,
@@ -40,11 +45,17 @@ class GitMaintenanceWorker(
             "maintenance_started",
             fields = mapOf("manual" to manual, "attempt" to runAttemptCount),
         )
+        val token = KeystoreTokenStore(applicationContext).read()
+        val secrets = listOfNotNull(token)
         try {
             GitSyncExecutor(applicationContext).run(runAttemptCount)
+            recorder.record("sync")
             val root = File(applicationContext.filesDir, "repository")
-            val token = KeystoreTokenStore(applicationContext).read()
             val outcome = JGitRepositoryService().optimizeLocalHistory(root, token)
+            recorder.record(
+                "optimize_history",
+                detail = mapOf("optimized" to outcome.optimized, "shallow" to outcome.after.shallow),
+            )
             val now = System.currentTimeMillis()
             store.saveMaintenanceStatus(
                 RepositoryMaintenanceStatus(
@@ -65,12 +76,31 @@ class GitMaintenanceWorker(
                     "shallow" to outcome.after.shallow,
                 ),
             )
+            TelemetryReporter.record(
+                category = TelemetryCategories.GIT_SYNC,
+                outcome = TelemetryOutcomes.SUCCESS,
+                channel = "git_maintenance",
+                targetPackage = applicationContext.packageName,
+                totalMs = recorder.totalElapsedMs(),
+                stages = recorder.snapshot(),
+                context = mapOf(
+                    "manual" to manual,
+                    "attempt" to runAttemptCount,
+                    "optimized" to outcome.optimized,
+                    "beforeBytes" to outcome.before.totalBytes,
+                    "afterBytes" to outcome.after.totalBytes,
+                    "gitBytes" to outcome.after.gitBytes,
+                    "shallow" to outcome.after.shallow,
+                ),
+                secrets = secrets,
+            )
             Result.success()
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
             val retry = runAttemptCount < MAXIMUM_RETRIES
-            val message = DiagnosticSanitizer.mostSpecificMessage(error)
+            val message = DiagnosticSanitizer.mostSpecificMessage(error, secrets)
+            recorder.record("maintenance_error", TelemetryOutcomes.FAILURE, detail = mapOf("willRetry" to retry))
             store.saveMaintenanceStatus(
                 store.loadMaintenanceStatus().copy(
                     phase = if (retry) MaintenancePhase.QUEUED else MaintenancePhase.ERROR,
@@ -84,6 +114,19 @@ class GitMaintenanceWorker(
                 fields = mapOf("attempt" to runAttemptCount, "willRetry" to retry),
                 message = message,
                 error = error,
+                secrets = secrets,
+            )
+            TelemetryReporter.record(
+                category = TelemetryCategories.GIT_SYNC,
+                outcome = TelemetryOutcomes.FAILURE,
+                channel = "git_maintenance",
+                targetPackage = applicationContext.packageName,
+                totalMs = recorder.totalElapsedMs(),
+                stages = recorder.snapshot(),
+                context = mapOf("manual" to manual, "attempt" to runAttemptCount, "willRetry" to retry),
+                error = error,
+                errorCode = "GIT_MAINTENANCE_FAILED",
+                secrets = secrets,
             )
             if (retry) Result.retry() else Result.failure()
         }

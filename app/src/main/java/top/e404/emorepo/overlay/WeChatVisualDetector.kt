@@ -199,29 +199,94 @@ object WeChatVisualDetector {
         return null
     }
 
-    /** 按微信 4 列相册标准布局估算第一格勾选圆圈与右下角发送按钮中心（不截屏做首帧比对）。 */
+    /**
+     * 按微信 4 列相册标准布局与系统真实状态栏/导航栏高度估算第一格勾选圆圈与右下角发送按钮中心；
+     * 若已有实测校准后的 gridTop，则直接使用校准值。
+     */
     fun estimateGalleryQuickLayout(
         win: IntBox,
         density: Float,
+        statusBarTopPx: Int = 0,
+        navigationBarBottomPx: Int = 0,
+        calibratedGridTopPx: Int? = null,
     ): GalleryQuickLayout {
         val cellSize = win.width / 4
-        val gridTop = win.top + (78f * density).toInt()
+        val topInset = effectiveTopInset(win.top, statusBarTopPx, density)
+        val estimatedGridTop = win.top + topInset + (52f * density).toInt()
+        val gridTop = calibratedGridTopPx ?: estimatedGridTop
+        val bottomInset = if (navigationBarBottomPx > 0) navigationBarBottomPx else (32f * density).toInt()
+        val sendY = (win.bottom - bottomInset - 28f * density).coerceIn(
+            win.top + cellSize.toFloat(),
+            win.bottom - 16f * density,
+        )
         return GalleryQuickLayout(
             gridTop = gridTop,
             cellSize = cellSize,
             checkboxX = win.left + cellSize * 0.88f,
             checkboxY = gridTop + cellSize * 0.12f,
-            sendButtonCenter = (win.right - 58f * density) to (win.bottom - 62f * density),
+            sendButtonCenter = (win.right - 58f * density) to sendY,
         )
+    }
+
+    /** 兜底截屏时从相册画面像素中实测 4 列图片网格真实顶边（避开标题栏左右按钮与居中标题胶囊），用于特殊 ROM/挖孔屏自校准。 */
+    fun detectGalleryGridTop(
+        source: PixelSource,
+        win: IntBox,
+        density: Float,
+        statusBarTopPx: Int = 0,
+    ): Int? {
+        val cellSize = win.width / 4
+        if (cellSize <= 0) return null
+        val topInset = effectiveTopInset(win.top, statusBarTopPx, density)
+        val bgX = (win.left + (win.width * 0.20f).toInt()).coerceIn(0, source.width - 1)
+        val bgY = (win.top + topInset + (6f * density).toInt()).coerceIn(0, source.height - 1)
+        val topBarBg = source.pixelAt(bgX, bgY)
+
+        val scanStart = (win.top + topInset + (38f * density).toInt()).coerceIn(win.top, source.height - 1)
+        val scanEnd = (win.top + topInset + (120f * density).toInt()).coerceIn(scanStart, source.height - 1)
+        val leftBandStart = (win.left + (win.width * 0.18f).toInt()).coerceIn(0, source.width - 1)
+        val leftBandEnd = (win.left + (win.width * 0.30f).toInt()).coerceIn(leftBandStart, source.width)
+        val rightBandStart = (win.left + (win.width * 0.70f).toInt()).coerceIn(0, source.width - 1)
+        val rightBandEnd = (win.left + (win.width * 0.84f).toInt()).coerceIn(rightBandStart, source.width)
+
+        var y = scanStart
+        while (y <= scanEnd) {
+            var totalSamples = 0
+            var diffCount = 0
+            var x = leftBandStart
+            while (x < leftBandEnd) {
+                totalSamples++
+                if (colorDistance(source.pixelAt(x, y), topBarBg) > 22) diffCount++
+                x += 4
+            }
+            x = rightBandStart
+            while (x < rightBandEnd) {
+                totalSamples++
+                if (colorDistance(source.pixelAt(x, y), topBarBg) > 22) diffCount++
+                x += 4
+            }
+            if (totalSamples > 0 && diffCount * 4 >= totalSamples) return y
+            y += 2
+        }
+        return null
+    }
+
+    private fun effectiveTopInset(winTop: Int, statusBarTopPx: Int, density: Float): Int = when {
+        statusBarTopPx > 0 -> (statusBarTopPx - winTop).coerceAtLeast(0)
+        winTop == 0 -> (28f * density).toInt()
+        else -> 0
     }
 
     fun findGreenSendButton(
         source: PixelSource,
         win: IntBox,
         density: Float,
+        navigationBarBottomPx: Int = 0,
     ): IntBox? {
-        val top = (win.bottom - (92f * density).toInt()).coerceIn(win.top, source.height - 1)
-        val bottom = (win.bottom - (16f * density).toInt()).coerceIn(top + 1, source.height)
+        val bottomInset = if (navigationBarBottomPx > 0) navigationBarBottomPx else (32f * density).toInt()
+        val top = (win.bottom - bottomInset - (76f * density).toInt()).coerceIn(win.top, source.height - 1)
+        val bottom = (win.bottom - (bottomInset - (8f * density).toInt()).coerceAtLeast(0))
+            .coerceIn(top + 1, source.height)
         val left = (win.right - (140f * density).toInt()).coerceIn(win.left, source.width - 1)
         val right = (win.right - (4f * density).toInt()).coerceIn(left + 1, source.width)
         var minX = right

@@ -27,6 +27,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 import top.e404.emorepo.BuildConfig
 import top.e404.emorepo.config.QQ_PACKAGE_NAME
 import top.e404.emorepo.diagnostics.DiagnosticLogger
+import top.e404.emorepo.diagnostics.TelemetryOutcomes
+import top.e404.emorepo.diagnostics.TelemetryStage
+import top.e404.emorepo.diagnostics.TelemetryStageRecorder
 
 data class OverlaySendMetrics(
     val channel: String,
@@ -34,6 +37,10 @@ data class OverlaySendMetrics(
     val animated: Boolean,
     val totalMillis: Long,
     val detail: Map<String, Any?> = emptyMap(),
+    val stages: List<TelemetryStage> = emptyList(),
+    val fallbackUsed: Boolean = false,
+    val errorCode: String? = null,
+    val error: Throwable? = null,
 )
 
 /**
@@ -58,17 +65,51 @@ internal class DragAndDropSender(
         onBeforeDrag: () -> Unit,
         onFinished: (Boolean, OverlaySendMetrics?, String?) -> Unit,
     ) {
+        val channel = if (targetPackage == QQ_PACKAGE_NAME) "qq_drag" else "wechat_drag"
+        val recorder = TelemetryStageRecorder(startedAtMs)
+        val display = service.resources.displayMetrics
+        val baseContext = mutableMapOf<String, Any?>(
+            "screen" to "${display.widthPixels}x${display.heightPixels}",
+            "density" to display.density,
+            "mimeType" to mimeType,
+            "fileBytes" to file.length(),
+        )
+        fun failEarly(code: String, message: String, error: Throwable? = null) {
+            onFinished(
+                false,
+                OverlaySendMetrics(
+                    channel = channel,
+                    targetPackage = targetPackage,
+                    animated = animated,
+                    totalMillis = recorder.totalElapsedMs(),
+                    detail = baseContext.toMap(),
+                    stages = recorder.snapshot(),
+                    errorCode = code,
+                    error = error,
+                ),
+                message,
+            )
+        }
+
         val candidates = TargetWindowLocator.fromAccessibilityWindows(service.windows)
         val chatWindow = TargetWindowLocator.selectChatWindow(candidates, targetPackage)
         if (chatWindow == null) {
-            onFinished(false, null, "未找到目标聊天窗口")
+            recorder.record("resolve_window", TelemetryOutcomes.FAILURE, detail = mapOf("candidateCount" to candidates.size))
+            failEarly("CHAT_WINDOW_NOT_FOUND", "未找到目标聊天窗口")
             return
         }
         val (dropX, dropY) = TargetWindowLocator.computeDropPoint(chatWindow)
+        baseContext["win"] = "${chatWindow.left},${chatWindow.top},${chatWindow.right},${chatWindow.bottom}"
+        baseContext["dropPoint"] = "${dropX.toInt()},${dropY.toInt()}"
+        recorder.record(
+            "resolve_window",
+            detail = mapOf("win" to baseContext["win"], "dropPoint" to baseContext["dropPoint"]),
+        )
 
         worker.execute {
             val useMediaStore = targetPackage != QQ_PACKAGE_NAME
             val stagedUri: Uri?
+            var stageError: Throwable? = null
             val payloadUri: Uri? = if (useMediaStore) {
                 stagedUri = MediaStoreStager.stageToPictures(service, file, mimeType)
                 stagedUri
@@ -81,19 +122,24 @@ internal class DragAndDropSender(
                         file,
                     )
                 }.onFailure { error ->
+                    stageError = error
                     DiagnosticLogger.error("overlay_send", "fileprovider_uri_failed", "生成 FileProvider 链接失败", error = error)
                 }.getOrNull()
             }
 
             if (payloadUri == null) {
-                mainHandler.post { onFinished(false, null, "准备待发送图片失败") }
+                recorder.record("stage_payload", TelemetryOutcomes.FAILURE, detail = mapOf("useMediaStore" to useMediaStore))
+                mainHandler.post { failEarly("STAGE_PAYLOAD_FAILED", "准备待发送图片失败", stageError) }
                 return@execute
             }
 
             val stageMillis = SystemClock.elapsedRealtime() - startedAtMs
+            baseContext["stageMs"] = stageMillis
+            recorder.record("stage_payload", detail = mapOf("useMediaStore" to useMediaStore))
             mainHandler.post {
                 onBeforeDrag()
                 performOverlayDrag(
+                    channel = channel,
                     targetPackage = targetPackage,
                     payloadUri = payloadUri,
                     stagedUri = stagedUri,
@@ -102,6 +148,8 @@ internal class DragAndDropSender(
                     dropY = dropY,
                     startedAtMs = startedAtMs,
                     stageMillis = stageMillis,
+                    recorder = recorder,
+                    baseContext = baseContext,
                     onFinished = onFinished,
                 )
             }
@@ -109,6 +157,7 @@ internal class DragAndDropSender(
     }
 
     private fun performOverlayDrag(
+        channel: String,
         targetPackage: String,
         payloadUri: Uri,
         stagedUri: Uri?,
@@ -117,6 +166,8 @@ internal class DragAndDropSender(
         dropY: Float,
         startedAtMs: Long,
         stageMillis: Long,
+        recorder: TelemetryStageRecorder,
+        baseContext: MutableMap<String, Any?>,
         onFinished: (Boolean, OverlaySendMetrics?, String?) -> Unit,
     ) {
         val windowManager = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -139,20 +190,28 @@ internal class DragAndDropSender(
             y = (48f * density).toInt()
         }
 
-        fun finishOnce(success: Boolean, reason: String?) {
+        fun finishOnce(success: Boolean, errorCode: String?, reason: String?, error: Throwable? = null) {
             if (!completed.compareAndSet(false, true)) return
             runCatching { windowManager.removeView(anchor) }
             if (stagedUri != null) {
                 if (success) MediaStoreStager.scheduleCleanup(service, stagedUri)
                 else MediaStoreStager.deleteNow(service, stagedUri)
             }
+            recorder.record(
+                "drag_result",
+                outcome = if (success) TelemetryOutcomes.SUCCESS else TelemetryOutcomes.FAILURE,
+                detail = mapOf("dragStarted" to dragStarted.get(), "errorCode" to errorCode),
+            )
             val totalMillis = SystemClock.elapsedRealtime() - startedAtMs
             val metrics = OverlaySendMetrics(
-                channel = if (targetPackage == QQ_PACKAGE_NAME) "qq_drag" else "wechat_drag",
+                channel = channel,
                 targetPackage = targetPackage,
                 animated = animated,
                 totalMillis = totalMillis,
-                detail = mapOf("stageMs" to stageMillis),
+                detail = baseContext.toMap(),
+                stages = recorder.snapshot(),
+                errorCode = errorCode,
+                error = error,
             )
             Log.i(
                 TAG,
@@ -173,8 +232,12 @@ internal class DragAndDropSender(
                 }
                 val flags = View.DRAG_FLAG_GLOBAL or View.DRAG_FLAG_GLOBAL_URI_READ
                 val ok = view.startDragAndDrop(clip, emptyShadow, null, flags)
+                recorder.record(
+                    "start_drag",
+                    outcome = if (ok) TelemetryOutcomes.SUCCESS else TelemetryOutcomes.FAILURE,
+                )
                 if (!ok) {
-                    finishOnce(false, "系统拒绝启动跨应用拖放")
+                    finishOnce(false, "START_DRAG_REJECTED", "系统拒绝启动跨应用拖放")
                 }
                 true
             } else {
@@ -184,17 +247,36 @@ internal class DragAndDropSender(
 
         anchor.setOnDragListener { _, event ->
             if (event.action == DragEvent.ACTION_DRAG_ENDED) {
-                finishOnce(event.result, if (event.result) null else "目标窗口未接收拖放")
+                finishOnce(
+                    event.result,
+                    if (event.result) null else "TARGET_REJECTED_DROP",
+                    if (event.result) null else "目标窗口未接收拖放",
+                )
             }
             true
         }
 
         try {
             windowManager.addView(anchor, params)
+            recorder.record("add_anchor")
         } catch (error: Throwable) {
             DiagnosticLogger.error("overlay_send", "drag_anchor_add_failed", "添加拖放锚点失败", error = error)
             if (stagedUri != null) MediaStoreStager.deleteNow(service, stagedUri)
-            onFinished(false, null, "无法显示无障碍浮层")
+            recorder.record("add_anchor", TelemetryOutcomes.FAILURE)
+            onFinished(
+                false,
+                OverlaySendMetrics(
+                    channel = channel,
+                    targetPackage = targetPackage,
+                    animated = animated,
+                    totalMillis = recorder.totalElapsedMs(),
+                    detail = baseContext.toMap(),
+                    stages = recorder.snapshot(),
+                    errorCode = "DRAG_ANCHOR_ADD_FAILED",
+                    error = error,
+                ),
+                "无法显示无障碍浮层",
+            )
             return
         }
 
@@ -215,19 +297,22 @@ internal class DragAndDropSender(
                 GestureDescription.Builder().addStroke(stroke).build(),
                 object : AccessibilityService.GestureResultCallback() {
                     override fun onCompleted(gestureDescription: GestureDescription?) {
+                        recorder.record("gesture_completed")
                         mainHandler.postDelayed({
-                            finishOnce(false, "等待拖放回执超时")
+                            finishOnce(false, "DRAG_END_TIMEOUT", "等待拖放回执超时")
                         }, DRAG_END_TIMEOUT_MILLIS)
                     }
 
                     override fun onCancelled(gestureDescription: GestureDescription?) {
-                        finishOnce(false, "拖放手势被中断")
+                        recorder.record("gesture_cancelled", TelemetryOutcomes.FAILURE)
+                        finishOnce(false, "DRAG_GESTURE_CANCELLED", "拖放手势被中断")
                     }
                 },
                 null,
             )
             if (!dispatched) {
-                finishOnce(false, "无法派发无障碍手势")
+                recorder.record("dispatch_gesture", TelemetryOutcomes.FAILURE)
+                finishOnce(false, "DISPATCH_GESTURE_FAILED", "无法派发无障碍手势")
             }
         }, ANCHOR_READY_DELAY_MILLIS)
     }

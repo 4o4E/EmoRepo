@@ -14,9 +14,13 @@ import java.io.FileNotFoundException
 import java.io.RandomAccessFile
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import top.e404.emorepo.config.QQ_PACKAGE_NAME
 import top.e404.emorepo.config.SettingsStore
 import top.e404.emorepo.diagnostics.DiagnosticLogLevel
 import top.e404.emorepo.diagnostics.DiagnosticLogger
+import top.e404.emorepo.diagnostics.TelemetryCategories
+import top.e404.emorepo.diagnostics.TelemetryOutcomes
+import top.e404.emorepo.diagnostics.TelemetryReporter
 import top.e404.emorepo.git.GitSyncScheduler
 import top.e404.emorepo.repository.EmoticonRepository
 import top.e404.emorepo.repository.EmoticonPack
@@ -41,6 +45,7 @@ class EmoRepoContentProvider : ContentProvider() {
         callerVerifier = CallerVerifier(appContext)
         revisionTracker = RepositoryRevisionTracker(appContext)
         DiagnosticLogger.initialize(appContext)
+        TelemetryReporter.initialize(appContext)
         DiagnosticLogger.info("provider", "created")
         return true
     }
@@ -136,6 +141,19 @@ class EmoRepoContentProvider : ContentProvider() {
             "异常堆栈",
         )
         DiagnosticLogger.external(level, component, event, message, exceptionType, exceptionMessage, stackTrace)
+        if (level == DiagnosticLogLevel.ERROR || exceptionType != null || !stackTrace.isNullOrBlank()) {
+            TelemetryReporter.record(
+                category = TelemetryCategories.QQ_HOOK,
+                outcome = TelemetryOutcomes.FAILURE,
+                channel = "qq_hook_$component",
+                targetPackage = QQ_PACKAGE_NAME,
+                context = mapOf("component" to component, "event" to event),
+                errorCode = "QQ_HOOK_${component.uppercase()}",
+                errorType = exceptionType,
+                errorMessage = exceptionMessage ?: message,
+                errorStackTrace = stackTrace,
+            )
+        }
         return Bundle.EMPTY
     }
 
@@ -194,6 +212,17 @@ class EmoRepoContentProvider : ContentProvider() {
             .putString(prefix + CACHE_CLASS_NAME, className)
             .commit()
         check(saved) { "QQ 定位缓存保存失败" }
+        TelemetryReporter.record(
+            category = TelemetryCategories.QQ_HOOK,
+            outcome = TelemetryOutcomes.SUCCESS,
+            channel = "qq_lsposed_locate",
+            targetPackage = QQ_PACKAGE_NAME,
+            context = mapOf(
+                "locatorId" to request.locatorId,
+                "schemaVersion" to request.schemaVersion,
+                "hostVersionCode" to request.hostVersionCode,
+            ),
+        )
         return Bundle.EMPTY
     }
 
@@ -246,6 +275,12 @@ class EmoRepoContentProvider : ContentProvider() {
         RecentUsageRepository(root, settings.deviceId, settings.recentMaximumRecords)
             .recordUse(packId, record.name, usedAt)
         DiagnosticLogger.debug("provider", "recent_usage_recorded")
+        TelemetryReporter.record(
+            category = TelemetryCategories.QQ_HOOK,
+            outcome = TelemetryOutcomes.SUCCESS,
+            channel = "qq_lsposed_send",
+            targetPackage = QQ_PACKAGE_NAME,
+        )
         GitSyncScheduler.requestRecentUsage(appContext, settings.recentSyncDelayMinutes)
         return Bundle.EMPTY
     }
@@ -345,15 +380,36 @@ class EmoRepoContentProvider : ContentProvider() {
             appContext.contentResolver.notifyChange(EmoRepoIpcContract.REVISION_URI, null)
             GitSyncScheduler.requestAfterModification(appContext)
         }
+        val successCount = result.items.count { it.status == ManagementStatus.SUCCESS }
+        val duplicateCount = result.items.count { it.status == ManagementStatus.DUPLICATE }
+        val failureCount = result.items.count { it.status == ManagementStatus.FAILED }
         DiagnosticLogger.info(
             component = "provider",
             event = "import_finished",
             fields = mapOf(
-                "successCount" to result.items.count { it.status == ManagementStatus.SUCCESS },
-                "duplicateCount" to result.items.count { it.status == ManagementStatus.DUPLICATE },
-                "failureCount" to result.items.count { it.status == ManagementStatus.FAILED },
+                "successCount" to successCount,
+                "duplicateCount" to duplicateCount,
+                "failureCount" to failureCount,
                 "repositoryChangeNotified" to repositoryChanged,
             ),
+        )
+        TelemetryReporter.record(
+            category = TelemetryCategories.QQ_HOOK,
+            outcome = if (failureCount > 0 && successCount == 0 && duplicateCount == 0) {
+                TelemetryOutcomes.FAILURE
+            } else {
+                TelemetryOutcomes.SUCCESS
+            },
+            channel = "qq_lsposed_import",
+            targetPackage = QQ_PACKAGE_NAME,
+            context = mapOf(
+                "successCount" to successCount,
+                "duplicateCount" to duplicateCount,
+                "failureCount" to failureCount,
+                "repositoryChangeNotified" to repositoryChanged,
+            ),
+            errorCode = if (failureCount > 0) "QQ_IMPORT_PARTIAL_OR_FAILED" else null,
+            errorMessage = result.items.firstOrNull { it.status == ManagementStatus.FAILED }?.message,
         )
     }
 

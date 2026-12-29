@@ -43,9 +43,21 @@ val configuredVersionCode = providers.gradleProperty("emorepo.versionCode")
 val localSigningProperties = Properties().apply {
     rootProject.file("local-signing.properties").takeIf { it.isFile }?.inputStream()?.use(::load)
 }
+val localTelemetryProperties = Properties().apply {
+    rootProject.file("local-telemetry.properties").takeIf { it.isFile }?.inputStream()?.use(::load)
+}
 fun signingValue(environmentName: String, propertyName: String): String? =
     providers.environmentVariable(environmentName).orNull?.takeIf(String::isNotBlank)
         ?: localSigningProperties.getProperty(propertyName)?.takeIf(String::isNotBlank)
+fun telemetryValue(environmentName: String, propertyName: String): String =
+    providers.environmentVariable(environmentName).orNull?.trim().orEmpty().ifEmpty {
+        localTelemetryProperties.getProperty(propertyName)?.trim().orEmpty()
+    }
+fun escapeBuildConfigString(value: String): String =
+    value.replace("\\", "\\\\").replace("\"", "\\\"")
+
+val telemetryEndpoint = telemetryValue("EMOREPO_TELEMETRY_ENDPOINT", "endpoint")
+val telemetryIngestKey = telemetryValue("EMOREPO_TELEMETRY_INGEST_KEY", "ingestKey")
 
 val signingKeystorePath = signingValue("EMOREPO_KEYSTORE_PATH", "keystorePath")
 val signingStorePassword = signingValue("EMOREPO_STORE_PASSWORD", "storePassword")
@@ -88,6 +100,16 @@ android {
             "String",
             "RELEASE_SIGNING_CERTIFICATE_SHA256",
             "\"$releaseSigningCertificateSha256\"",
+        )
+        buildConfigField(
+            "String",
+            "TELEMETRY_ENDPOINT",
+            "\"${escapeBuildConfigString(telemetryEndpoint)}\"",
+        )
+        buildConfigField(
+            "String",
+            "TELEMETRY_INGEST_KEY",
+            "\"${escapeBuildConfigString(telemetryIngestKey)}\"",
         )
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

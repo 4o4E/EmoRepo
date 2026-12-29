@@ -40,6 +40,10 @@ import top.e404.emorepo.config.validated
 import top.e404.emorepo.diagnostics.DiagnosticExporter
 import top.e404.emorepo.diagnostics.DiagnosticLogger
 import top.e404.emorepo.diagnostics.DiagnosticSanitizer
+import top.e404.emorepo.diagnostics.TelemetryCategories
+import top.e404.emorepo.diagnostics.TelemetryOutcomes
+import top.e404.emorepo.diagnostics.TelemetryReporter
+import top.e404.emorepo.diagnostics.extractTelemetryRemoteHost
 import top.e404.emorepo.git.GitRepositoryService
 import top.e404.emorepo.git.GitSyncExecutor
 import top.e404.emorepo.git.GitSyncScheduler
@@ -215,6 +219,7 @@ class EmoRepoState(
                             authorName = valid.authorName,
                             authorEmail = valid.authorEmail,
                             deviceId = valid.deviceId,
+                            telemetryEnabled = settings.telemetryEnabled,
                         ).validated()
                         settingsStore.save(configured)
                         configured to loadedPacks
@@ -225,6 +230,7 @@ class EmoRepoState(
                 }
             }
             result.onSuccess { (configured, loadedPacks) ->
+                val durationMillis = (System.nanoTime() - started) / 1_000_000L
                 settings = configured
                 repositoryReady = true
                 postSetupGuidePending = true
@@ -236,17 +242,40 @@ class EmoRepoState(
                     "clone_succeeded",
                     fields = mapOf(
                         "packCount" to loadedPacks.size,
-                        "durationMillis" to (System.nanoTime() - started) / 1_000_000L,
+                        "durationMillis" to durationMillis,
+                    ),
+                )
+                TelemetryReporter.record(
+                    category = TelemetryCategories.GIT_SYNC,
+                    outcome = TelemetryOutcomes.SUCCESS,
+                    channel = "git_clone",
+                    targetPackage = context.packageName,
+                    totalMs = durationMillis,
+                    context = mapOf(
+                        "packCount" to loadedPacks.size,
+                        "remoteHost" to extractTelemetryRemoteHost(configured.remoteUrl),
                     ),
                 )
             }.onFailure { error ->
                 if (error is CancellationException) throw error
+                val durationMillis = (System.nanoTime() - started) / 1_000_000L
                 DiagnosticLogger.error(
                     component = "setup",
                     event = "clone_failed",
                     message = "仓库克隆失败",
-                    fields = mapOf("durationMillis" to (System.nanoTime() - started) / 1_000_000L),
+                    fields = mapOf("durationMillis" to durationMillis),
                     error = error,
+                    secrets = listOf(token),
+                )
+                TelemetryReporter.record(
+                    category = TelemetryCategories.GIT_SYNC,
+                    outcome = TelemetryOutcomes.FAILURE,
+                    channel = "git_clone",
+                    targetPackage = context.packageName,
+                    totalMs = durationMillis,
+                    context = mapOf("remoteHost" to extractTelemetryRemoteHost(input.remoteUrl)),
+                    error = error,
+                    errorCode = "GIT_CLONE_FAILED",
                     secrets = listOf(token),
                 )
                 message = error.message ?: "仓库克隆失败"
@@ -297,6 +326,17 @@ class EmoRepoState(
             withContext(Dispatchers.IO) { settingsStore.save(updated) }
             EmoRepoAccessibilityService.refreshFromSettings()
             DiagnosticLogger.info("settings", "floating_ball_label_saved")
+        }
+    }
+
+    /** 诊断上报开关属于 App 本地配置，切换后立即生效并同步更新上报器状态。 */
+    fun updateTelemetryEnabled(enabled: Boolean) {
+        if (settings.telemetryEnabled == enabled) return
+        settings = settings.copy(telemetryEnabled = enabled)
+        TelemetryReporter.setEnabled(enabled)
+        scope.launch {
+            withContext(Dispatchers.IO) { settingsStore.saveTelemetryEnabled(enabled) }
+            DiagnosticLogger.info("settings", "telemetry_toggled", fields = mapOf("enabled" to enabled))
         }
     }
 

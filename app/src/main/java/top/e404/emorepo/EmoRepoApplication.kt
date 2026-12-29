@@ -13,6 +13,7 @@ import coil3.gif.GifDecoder
 import coil3.memory.MemoryCache
 import top.e404.emorepo.config.SettingsStore
 import top.e404.emorepo.diagnostics.DiagnosticLogger
+import top.e404.emorepo.diagnostics.TelemetryReporter
 import top.e404.emorepo.git.GitSyncScheduler
 import top.e404.emorepo.overlay.MediaStoreStager
 
@@ -29,6 +30,7 @@ class EmoRepoApplication : Application(), SingletonImageLoader.Factory {
             ).setReplaceAll(true),
         )
         DiagnosticLogger.initialize(this)
+        TelemetryReporter.initialize(this)
         DiagnosticLogger.info(
             component = "application",
             event = "application_created",

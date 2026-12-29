@@ -25,6 +25,9 @@ import top.e404.emorepo.config.QQ_PACKAGE_NAME
 import top.e404.emorepo.config.SettingsStore
 import top.e404.emorepo.config.WECHAT_PACKAGE_NAME
 import top.e404.emorepo.diagnostics.DiagnosticLogger
+import top.e404.emorepo.diagnostics.TelemetryCategories
+import top.e404.emorepo.diagnostics.TelemetryOutcomes
+import top.e404.emorepo.diagnostics.TelemetryReporter
 import top.e404.emorepo.git.GitSyncScheduler
 import top.e404.emorepo.panel.LocalPanelBackend
 import top.e404.emorepo.panel.SharedEmoticonPanelController
@@ -61,6 +64,7 @@ class EmoRepoAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         DiagnosticLogger.initialize(applicationContext)
+        TelemetryReporter.initialize(applicationContext)
         settingsStore = SettingsStore(applicationContext)
         floatingBall = FloatingBallOverlay(this) { openPanel(fromQuickTile = false) }
         statusBanner = OverlayStatusBanner(this)
@@ -95,8 +99,8 @@ class EmoRepoAccessibilityService : AccessibilityService() {
             weChatGifSender.onWeChatWindowEvent(e.windowId, e.className?.toString().orEmpty())
         }
 
-        // 忽略系统栏、输入法窗口以及本应用浮层自身回流事件；切换到本应用 Activity 时主动收起浮层。
-        if (pkg == SYSTEM_UI_PACKAGE || isInputMethodPackage(pkg)) return
+        // 忽略系统栏、系统过渡/拖放浮层、输入法窗口以及本应用浮层自身回流事件；切换到本应用 Activity 时主动收起浮层。
+        if (pkg == SYSTEM_UI_PACKAGE || pkg == ANDROID_SYSTEM_PACKAGE || isInputMethodPackage(pkg)) return
         if (pkg == packageName) {
             val cls = e.className?.toString().orEmpty()
             if (cls.startsWith("$packageName.")) {
@@ -107,12 +111,20 @@ class EmoRepoAccessibilityService : AccessibilityService() {
             return
         }
 
+        // 非目标应用事件（如系统临时浮层、权限提示或跨应用拖放收尾窗口）发生时，以当前真实顶层应用窗口为准，避免误藏悬浮球。
+        val effectivePkg = if (pkg == WECHAT_PACKAGE_NAME || pkg == QQ_PACKAGE_NAME) {
+            pkg
+        } else {
+            val topApp = resolveTopApplicationPackage()
+            if (topApp == WECHAT_PACKAGE_NAME || topApp == QQ_PACKAGE_NAME) topApp else (topApp ?: pkg)
+        }
+
         val previous = currentForegroundPackage
-        currentForegroundPackage = pkg
-        if (previous != pkg && activePanelController != null && !sendingInProgress.get()) {
+        currentForegroundPackage = effectivePkg
+        if (previous != effectivePkg && activePanelController != null && !sendingInProgress.get()) {
             dismissPanel(restoreBall = false)
         }
-        updateFloatingBallVisibility(pkg)
+        updateFloatingBallVisibility(effectivePkg)
     }
 
     fun syncOverlayForCurrentForeground() {
@@ -197,6 +209,15 @@ class EmoRepoAccessibilityService : AccessibilityService() {
         }.onFailure { error ->
             controller.dispose()
             DiagnosticLogger.error("overlay_panel", "open_failed", "打开无障碍表情面板失败", error = error)
+            TelemetryReporter.record(
+                category = TelemetryCategories.OVERLAY_SEND,
+                outcome = TelemetryOutcomes.FAILURE,
+                channel = "overlay_panel_open",
+                targetPackage = targetPackage,
+                context = mapOf("fromTile" to fromQuickTile),
+                error = error,
+                errorCode = "PANEL_OPEN_FAILED",
+            )
             showToast("无法打开表情悬浮面板")
             restoreBallIfNeeded()
         }
@@ -217,7 +238,7 @@ class EmoRepoAccessibilityService : AccessibilityService() {
         if (useWeChatGifAuto) {
             dismissPanel(restoreBall = false)
             weChatGifSender.send(file = file, startedAtMs = startedAtMs) { success, metrics, errorMessage ->
-                finishSend(item, success, metrics, errorMessage)
+                finishSend(targetPackage, item, success, metrics, errorMessage)
             }
             return
         }
@@ -230,17 +251,49 @@ class EmoRepoAccessibilityService : AccessibilityService() {
             startedAtMs = startedAtMs,
             onBeforeDrag = { dismissPanel(restoreBall = false) },
         ) { success, metrics, errorMessage ->
-            finishSend(item, success, metrics, errorMessage)
+            finishSend(targetPackage, item, success, metrics, errorMessage)
         }
     }
 
     private fun finishSend(
+        targetPackage: String,
         item: SharedPanelItem,
         success: Boolean,
         metrics: OverlaySendMetrics?,
         errorMessage: String?,
     ) {
         sendingInProgress.set(false)
+        val channel = metrics?.channel ?: if (targetPackage == WECHAT_PACKAGE_NAME && item.animated) {
+            "wechat_gif_gallery"
+        } else if (targetPackage == QQ_PACKAGE_NAME) {
+            "qq_drag"
+        } else {
+            "wechat_drag"
+        }
+        val telemetryContext = buildMap<String, Any?> {
+            put("animated", item.animated)
+            put("mimeType", item.mimeType)
+            put("fromTile", panelOpenedFromTile)
+            metrics?.detail?.let(::putAll)
+        }
+        val outcome = when {
+            !success -> TelemetryOutcomes.FAILURE
+            metrics?.fallbackUsed == true -> TelemetryOutcomes.FALLBACK_SUCCESS
+            else -> TelemetryOutcomes.SUCCESS
+        }
+        TelemetryReporter.record(
+            category = TelemetryCategories.OVERLAY_SEND,
+            outcome = outcome,
+            channel = channel,
+            targetPackage = metrics?.targetPackage ?: targetPackage,
+            totalMs = metrics?.totalMillis,
+            stages = metrics?.stages.orEmpty(),
+            context = telemetryContext,
+            error = metrics?.error,
+            errorCode = metrics?.errorCode ?: if (!success) "SEND_FAILED" else null,
+            errorMessage = if (!success) errorMessage else null,
+        )
+
         if (success) {
             recordRecentUsage(item)
             metrics?.let { m ->
@@ -259,11 +312,17 @@ class EmoRepoAccessibilityService : AccessibilityService() {
                 "overlay_send",
                 "send_failed",
                 message = errorMessage,
-                fields = mapOf("channel" to metrics?.channel, "targetPackage" to metrics?.targetPackage),
+                fields = mapOf(
+                    "channel" to channel,
+                    "targetPackage" to (metrics?.targetPackage ?: targetPackage),
+                    "errorCode" to metrics?.errorCode,
+                ),
             )
             errorMessage?.let(::showToast)
         }
-        restoreBallIfNeeded()
+        restoreBallIfNeeded(preferredPackage = targetPackage)
+        // 跨应用拖放结束后系统拖放浮层可能需要短暂退场，延迟复核一次避免悬浮球被误隐藏。
+        mainHandler.postDelayed({ restoreBallIfNeeded() }, POST_SEND_BALL_RECHECK_MILLIS)
     }
 
     private fun recordRecentUsage(item: SharedPanelItem) {
@@ -295,8 +354,8 @@ class EmoRepoAccessibilityService : AccessibilityService() {
         if (restoreBall) restoreBallIfNeeded()
     }
 
-    private fun restoreBallIfNeeded() {
-        val pkg = resolveForegroundTargetPackage()
+    private fun restoreBallIfNeeded(preferredPackage: String? = null) {
+        val pkg = resolveForegroundTargetPackage() ?: preferredPackage
         currentForegroundPackage = pkg
         updateFloatingBallVisibility(pkg)
     }
@@ -315,18 +374,15 @@ class EmoRepoAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun resolveTopApplicationPackage(): String? =
+        TargetWindowLocator.selectTopApplicationPackage(
+            TargetWindowLocator.fromAccessibilityWindows(windows),
+        )
+
     private fun resolveForegroundTargetPackage(): String? {
-        val candidates = TargetWindowLocator.fromAccessibilityWindows(windows)
-        val fromWindows = candidates
-            .asSequence()
-            .filter { it.isApplicationWindow && it.packageName != packageName && it.packageName != SYSTEM_UI_PACKAGE }
-            .sortedWith(
-                compareByDescending<WindowCandidate> { it.focused || it.active }
-                    .thenByDescending { it.area },
-            )
-            .map(WindowCandidate::packageName)
-            .firstOrNull { pkg -> pkg == WECHAT_PACKAGE_NAME || pkg == QQ_PACKAGE_NAME }
-        if (fromWindows != null) return fromWindows
+        val topApp = resolveTopApplicationPackage()
+        if (topApp == WECHAT_PACKAGE_NAME || topApp == QQ_PACKAGE_NAME) return topApp
+        if (topApp != null) return null
         return currentForegroundPackage?.takeIf { it == WECHAT_PACKAGE_NAME || it == QQ_PACKAGE_NAME }
     }
 
@@ -351,8 +407,10 @@ class EmoRepoAccessibilityService : AccessibilityService() {
     companion object {
         private const val TAG = "EmoRepo-Overlay"
         private const val SYSTEM_UI_PACKAGE = "com.android.systemui"
+        private const val ANDROID_SYSTEM_PACKAGE = "android"
         private const val IME_CACHE_MILLIS = 5_000L
         private const val SHADE_COLLAPSE_DELAY_MILLIS = 180L
+        private const val POST_SEND_BALL_RECHECK_MILLIS = 200L
 
         @Volatile
         private var activeInstance: EmoRepoAccessibilityService? = null

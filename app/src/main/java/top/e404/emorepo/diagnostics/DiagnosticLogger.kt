@@ -179,6 +179,7 @@ object DiagnosticLogger {
                 fields = mapOf("crashedThread" to thread.name),
                 error = error,
             )
+            runCatching { TelemetryReporter.recordCrashSync(thread.name, error) }
             delegate?.uncaughtException(thread, error)
         }
     }

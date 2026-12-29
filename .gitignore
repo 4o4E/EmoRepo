@@ -4,6 +4,7 @@ build/
 **/build/
 local.properties
 local-signing.properties
+local-telemetry.properties
 *.iml
 .idea/
 .DS_Store

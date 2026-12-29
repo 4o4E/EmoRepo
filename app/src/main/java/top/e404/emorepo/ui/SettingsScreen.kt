@@ -16,6 +16,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -23,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
@@ -37,6 +39,7 @@ import kotlinx.coroutines.delay
 import top.e404.emorepo.BuildConfig
 import top.e404.emorepo.config.MaintenancePhase
 import top.e404.emorepo.config.SyncPhase
+import top.e404.emorepo.diagnostics.TelemetryReporter
 import top.e404.emorepo.update.AppUpdatePhase
 
 @Composable
@@ -280,7 +283,34 @@ fun SettingsScreen(state: EmoRepoState, onBack: () -> Unit) {
         }
         item {
             SettingsCard("诊断") {
-                Text("导出脱敏后的应用、同步和 QQ Hook 日志，不包含聊天内容、Token、表情或索引。")
+                if (TelemetryReporter.isConfigured()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f).padding(end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text("自动上报诊断与调试数据", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                "仅上报脱敏后的设备参数、各阶段耗时与完整错误栈，不含聊天内容、Token、图片或截屏。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = current.telemetryEnabled,
+                            onCheckedChange = state::updateTelemetryEnabled,
+                        )
+                    }
+                }
+                Text(
+                    "也可手动导出脱敏后的本地应用、同步和 QQ Hook 日志 ZIP。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 OutlinedButton(
                     onClick = {
                         val time = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())

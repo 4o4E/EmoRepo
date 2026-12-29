@@ -48,6 +48,11 @@ APK 同时包含 Compose 依赖的 ABI 原生库，因此 CI 发布 universal �
 
 标签 workflow 缺少任一项时必须失败，不得退回 debug 签名或发布未签名 APK。
 
+可选遥测构建 Secrets（未配置时自动静默停用上报，不影响第三方源码构建）：
+
+- `TELEMETRY_ENDPOINT`（映射到环境变量 `EMOREPO_TELEMETRY_ENDPOINT`）
+- `TELEMETRY_INGEST_KEY`（映射到环境变量 `EMOREPO_TELEMETRY_INGEST_KEY`）
+
 ## Release 更新索引
 
 每个 GitHub Release 必须附带 `release-index.json`。稳定检查地址为：

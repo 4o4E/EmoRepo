@@ -73,6 +73,9 @@ jobs:
           echo "VERSION_CODE=$version_code" >> "$GITHUB_ENV"
 
       - name: 测试并构建 dev APK
+        env:
+          EMOREPO_TELEMETRY_ENDPOINT: ${{ secrets.TELEMETRY_ENDPOINT }}
+          EMOREPO_TELEMETRY_INGEST_KEY: ${{ secrets.TELEMETRY_INGEST_KEY }}
         run: >-
           ./gradlew
           :app:testDebugUnitTest

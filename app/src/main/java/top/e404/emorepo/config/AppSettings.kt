@@ -42,6 +42,7 @@ data class AppSettings(
     val qqOverlayTriggerMode: OverlayTriggerMode = OverlayTriggerMode.FLOATING_BALL,
     val wechatOverlayTriggerMode: OverlayTriggerMode = OverlayTriggerMode.FLOATING_BALL,
     val floatingBallLabel: String = DEFAULT_FLOATING_BALL_LABEL,
+    val telemetryEnabled: Boolean = true,
 ) {
     /** 返回该前台包名对应的无障碍悬浮窗唤起方式；未启用无障碍悬浮窗时返回 null。 */
     fun overlayTriggerForPackage(packageName: String): OverlayTriggerMode? = when (packageName) {

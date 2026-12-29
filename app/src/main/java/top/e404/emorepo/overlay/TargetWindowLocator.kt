@@ -37,6 +37,23 @@ object TargetWindowLocator {
         )
         .firstOrNull()
 
+    /** 返回当前最顶层的真实应用窗口包名（忽略非应用浮层、系统栏和系统过渡窗口）。 */
+    fun selectTopApplicationPackage(candidates: List<WindowCandidate>): String? = candidates
+        .asSequence()
+        .filter {
+            it.isApplicationWindow &&
+                it.width > 0 &&
+                it.height > 0 &&
+                it.packageName != "com.android.systemui" &&
+                it.packageName != "android"
+        }
+        .sortedWith(
+            compareByDescending<WindowCandidate> { it.focused || it.active }
+                .thenByDescending { it.area },
+        )
+        .map(WindowCandidate::packageName)
+        .firstOrNull()
+
     /** 计算拖放落点：落在聊天窗口中上部可见消息区，避开状态栏、标题栏和底部抽屉。 */
     fun computeDropPoint(window: WindowCandidate): Pair<Float, Float> {
         val x = window.left + window.width * 0.65f

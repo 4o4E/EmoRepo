@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import top.e404.emorepo.diagnostics.TelemetryReporter
 import top.e404.emorepo.ui.EmoRepoApp
 import top.e404.emorepo.ui.EmoRepoTheme
 
@@ -16,5 +17,10 @@ class MainActivity : ComponentActivity() {
                 EmoRepoApp()
             }
         }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        TelemetryReporter.onAppBackgrounded()
     }
 }
