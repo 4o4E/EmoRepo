@@ -15,6 +15,8 @@ import android.widget.Toast
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import java.lang.reflect.Field
+import java.util.Collections
+import java.util.WeakHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import top.e404.emorepo.diagnostics.DiagnosticSanitizer
@@ -28,6 +30,7 @@ internal object QqPanelIntegration {
     private val scheduled = AtomicBoolean(false)
     private val installRequested = AtomicBoolean(false)
     private val installed = AtomicBoolean(false)
+    private val boundEmojiViews: MutableSet<View> = Collections.newSetFromMap(WeakHashMap())
 
     fun scheduleInstall(hostClassLoader: ClassLoader) {
         if (!scheduled.compareAndSet(false, true)) return
@@ -41,6 +44,9 @@ internal object QqPanelIntegration {
                         val activity = param.args.firstOrNull() as? Activity ?: return
                         QqLspModeGate.refreshAsync(activity)
                         ensureInstalled(activity, hostClassLoader)
+                        if (installed.get()) {
+                            mainHandler.post { attachExistingEmojiButton(activity, hostClassLoader) }
+                        }
                     }
                 },
             )
@@ -97,34 +103,34 @@ internal object QqPanelIntegration {
                 .get(null) as? android.app.Application
         }.getOrNull()
         if (application != null) return application
-        return runCatching {
-            val activityThreadClass = Class.forName("android.app.ActivityThread")
-            val activityThread = activityThreadClass.getMethod("currentActivityThread").invoke(null)
-            val activities = activityThreadClass.getDeclaredField("mActivities")
-                .apply { isAccessible = true }
-                .get(activityThread) as Map<*, *>
-            activities.values.asSequence().mapNotNull { record ->
-                record ?: return@mapNotNull null
-                generateSequence(record.javaClass) { current -> current.superclass }
-                    .mapNotNull { current ->
-                        current.declaredFields.firstOrNull { field ->
-                            Activity::class.java.isAssignableFrom(field.type)
-                        }
-                    }
-                    .firstOrNull()
-                    ?.apply { isAccessible = true }
-                    ?.get(record) as? Activity
-            }.firstOrNull { activity -> !activity.isFinishing }
-        }.getOrNull()
+        return activeHostActivities().firstOrNull()
     }
 
+    private fun activeHostActivities(): List<Activity> = runCatching {
+        val activityThreadClass = Class.forName("android.app.ActivityThread")
+        val activityThread = activityThreadClass.getMethod("currentActivityThread").invoke(null)
+        val activities = activityThreadClass.getDeclaredField("mActivities")
+            .apply { isAccessible = true }
+            .get(activityThread) as Map<*, *>
+        activities.values.asSequence().mapNotNull { record ->
+            record ?: return@mapNotNull null
+            generateSequence(record.javaClass) { current -> current.superclass }
+                .mapNotNull { current ->
+                    current.declaredFields.firstOrNull { field ->
+                        Activity::class.java.isAssignableFrom(field.type)
+                    }
+                }
+                .firstOrNull()
+                ?.apply { isAccessible = true }
+                ?.get(record) as? Activity
+        }.filter { activity -> !activity.isFinishing && !activity.isDestroyed }.toList()
+    }.getOrDefault(emptyList())
 
     fun ensureInstalled(context: Context, hostClassLoader: ClassLoader) {
         if (!installRequested.compareAndSet(false, true)) return
         val locatorContext = context.applicationContext ?: context
         worker.execute {
             install(locatorContext, hostClassLoader)
-            mainHandler.post { attachExistingEmojiButton(context, hostClassLoader) }
         }
     }
 
@@ -134,6 +140,12 @@ internal object QqPanelIntegration {
         installEntryTarget(context, hostClassLoader, QqSymbolLocator.MethodTarget.CHAT_PANEL_INIT)
         installEntryTarget(context, hostClassLoader, QqSymbolLocator.MethodTarget.GUILD_EMOJI_BUTTON_CREATE)
         installEntryTarget(context, hostClassLoader, QqSymbolLocator.MethodTarget.PANEL_ICON_LAYOUT_UPDATE)
+        // 升级 QQ 首次启动的 DexKit 冷扫描耗时约 2 秒；安装完成后主动为当前已打开的宿主页面补绑表情按钮。
+        mainHandler.post {
+            activeHostActivities().forEach { activity ->
+                attachExistingEmojiButton(activity, hostClassLoader)
+            }
+        }
     }
 
     private fun installSessionTracker(context: Context, hostClassLoader: ClassLoader) {
@@ -195,12 +207,17 @@ internal object QqPanelIntegration {
         }.onFailure { error -> log("安装 QQ 表情按钮入口失败：${target.locatorId}", error) }
     }
 
-    private fun attachIfEmojiButton(view: View, hostClassLoader: ClassLoader) {
+    private fun attachIfEmojiButton(
+        view: View,
+        hostClassLoader: ClassLoader,
+        skipIfBound: Boolean = false,
+    ) {
         val resourceName = runCatching { view.resources.getResourceEntryName(view.id) }.getOrNull()
         val isEmoji = view.contentDescription?.toString() == EMOJI_CONTENT_DESCRIPTION ||
             resourceName == EMOJI_RESOURCE_NAME ||
             view is ImageButton && resourceName?.contains("emo", ignoreCase = true) == true
         if (!isEmoji) return
+        if (skipIfBound && synchronized(boundEmojiViews) { view in boundEmojiViews }) return
         view.setOnLongClickListener { clicked ->
             if (!QqLspModeGate.isLsposedEnabled(clicked.context)) {
                 log("QQ 当前未启用 LSPosed 模式，跳过长按表情面板")
@@ -214,16 +231,20 @@ internal object QqPanelIntegration {
             }
             true
         }
-        log("已绑定 QQ 表情按钮长按入口：${view.javaClass.name} id=$resourceName")
+        val newlyBound = synchronized(boundEmojiViews) { boundEmojiViews.add(view) }
+        if (newlyBound) {
+            log("已绑定 QQ 表情按钮长按入口：${view.javaClass.name} id=$resourceName")
+        }
     }
 
     private fun attachExistingEmojiButton(context: Context, hostClassLoader: ClassLoader) {
         val activity = generateSequence(context) { current ->
             (current as? ContextWrapper)?.baseContext?.takeIf { it !== current }
         }.filterIsInstance<Activity>().firstOrNull() ?: return
-        findViews(activity.window.decorView)
+        val decorView = activity.window?.decorView ?: return
+        findViews(decorView)
             .filterIsInstance<ImageView>()
-            .forEach { view -> attachIfEmojiButton(view, hostClassLoader) }
+            .forEach { view -> attachIfEmojiButton(view, hostClassLoader, skipIfBound = true) }
     }
 
     private fun fields(target: Any): Sequence<Field> =

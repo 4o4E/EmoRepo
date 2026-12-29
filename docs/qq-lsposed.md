@@ -9,7 +9,7 @@
 
 - **独立隔离定位**：参考已验证特征（`updateFunBtn`、`mEmojiLayout`、`peerUid + panelCallback`、`rootVMBuild / recursiveBuildVM`、`ChatPie + onDestroy` 及 `QQCustomMenuItem`）通过隔离 `PathClassLoader` 运行 DexKit 定位，按「规则版本 + QQ `versionCode` + APK 指纹」持久化缓存到 App 私有配置（读取 1.5 秒硬超时，写入后台单线程）。
 - **防漂移约束**：每条规则同时约束精确包名前缀（如聊天输入栏锁定 `com.tencent.mobileqq.aio.input.` 避免与 QQ `9.3.85` 群话题输入栏冲突）、方法签名/类型校验与唯一候选断言；多候选或无候选时直接停用该接点，不影响 QQ 正常使用。
-- **长按入口**：短按 QQ「表情」按钮保持原行为，仅长按打开 EmoRepo 面板；支持私聊、群聊与群频道，安装必须幂等。
+- **长按入口**：短按 QQ「表情」按钮保持原行为，仅长按打开 EmoRepo 面板；支持私聊、群聊与群频道，安装必须幂等。后台首次定位（冷扫描）完成后，主动向当前已打开且未销毁的宿主 Activity 补绑现有表情按钮，并在后续 Activity 恢复时幂等补查，避免升级 QQ 首次启动冷扫描期间已打开聊天页长按无响应。
 - **会话栈与窗口绑定**：会话 `Contact`（`chatType / peerUid / guildId`）绑定所属 Activity / `ChatPie` 实例；面板打开时冻结 `Contact` 快照，会话销毁或切换时关闭旧面板，禁止发往错误会话。
 
 ## 表情面板交互与渲染

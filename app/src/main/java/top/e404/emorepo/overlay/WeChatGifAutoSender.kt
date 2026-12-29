@@ -44,7 +44,8 @@ internal class WeChatGifAutoSender(
         Thread(runnable, "EmoRepo-WeChatGif").apply { isDaemon = true }
     }
     private val activeWindowSignal = AtomicReference<((Int, String) -> Unit)?>(null)
-    private val cachedLayoutByWindow = ConcurrentHashMap<String, CachedWeChatLayout>()
+    private val albumCenterByWindow = ConcurrentHashMap<String, Pair<Float, Float>>()
+    private val galleryLayoutByKey = ConcurrentHashMap<String, CachedGalleryLayout>()
 
     fun onWeChatWindowEvent(windowId: Int, className: String = "") {
         activeWindowSignal.get()?.invoke(windowId, className)
@@ -208,7 +209,7 @@ internal class WeChatGifAutoSender(
         prepared: PreparedGif,
         allowCachedAlbum: Boolean,
     ) {
-        val cached = if (allowCachedAlbum) cachedLayoutByWindow[session.cacheKey]?.albumCenter else null
+        val cached = if (allowCachedAlbum) albumCenterByWindow[session.cacheKey] else null
         if (cached != null) {
             val cachedDelay = if (session.win.height > session.win.width) {
                 PLUS_PANEL_EXPAND_CACHED_PORTRAIT_MILLIS
@@ -254,9 +255,7 @@ internal class WeChatGifAutoSender(
                     return@captureScreen
                 }
                 val center = albumBox.centerX to albumBox.centerY
-                cachedLayoutByWindow.compute(session.cacheKey) { _, old ->
-                    (old ?: CachedWeChatLayout()).copy(albumCenter = center)
-                }
+                albumCenterByWindow[session.cacheKey] = center
                 session.albumCacheHit = false
                 session.debugContext["albumCacheHit"] = false
                 session.debugContext["albumPoint"] = "${center.first.toInt()},${center.second.toInt()}"
@@ -297,14 +296,29 @@ internal class WeChatGifAutoSender(
                         detail = mapOf("unexpectedActivity" to className),
                     )
                     Log.w(TAG, "WECHAT_GIF UNEXPECTED_ACTIVITY class=$className backing out safely")
-                    cachedLayoutByWindow.remove(session.cacheKey)
+                    albumCenterByWindow.remove(session.cacheKey)
                     service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
                     MediaStoreStager.deleteNow(service, prepared.uri)
                     session.reportFailure("UNEXPECTED_WECHAT_ACTIVITY", "未进入微信相册页，已安全取消")
                     return@set
                 }
-                session.recorder.record("wait_gallery", detail = mapOf("trigger" to "window_event", "class" to className))
-                mainHandler.postDelayed({ runStep3SelectFirstCell(session, prepared) }, GALLERY_RENDER_SETTLE_MILLIS)
+                session.isBottomSheetPicker = WeChatVisualDetector.isBottomSheetPickerClass(className)
+                session.debugContext["galleryClass"] = className
+                session.debugContext["isBottomSheetPicker"] = session.isBottomSheetPicker
+                session.recorder.record(
+                    "wait_gallery",
+                    detail = mapOf(
+                        "trigger" to "window_event",
+                        "class" to className,
+                        "isBottomSheetPicker" to session.isBottomSheetPicker,
+                    ),
+                )
+                val settleMs = if (session.isBottomSheetPicker) {
+                    BOTTOM_SHEET_GALLERY_SETTLE_MILLIS
+                } else {
+                    GALLERY_RENDER_SETTLE_MILLIS
+                }
+                mainHandler.postDelayed({ runStep3SelectFirstCell(session, prepared) }, settleMs)
             }
         }
 
@@ -330,7 +344,7 @@ internal class WeChatGifAutoSender(
             // 仍停留在聊天窗口说明未进入相册：若使用了缓存坐标则清缓存重扫，否则直接中止。
             if (session.albumCacheHit) {
                 session.recorder.record("step3_gallery_check", TelemetryOutcomes.FALLBACK_SUCCESS, detail = mapOf("action" to "invalidate_album_cache"))
-                cachedLayoutByWindow.remove(session.cacheKey)
+                albumCenterByWindow.remove(session.cacheKey)
                 runStep2OpenAlbum(session, prepared, allowCachedAlbum = false)
             } else {
                 session.recorder.record("step3_gallery_check", TelemetryOutcomes.FAILURE, detail = mapOf("reason" to "stayed_in_chat"))
@@ -340,32 +354,35 @@ internal class WeChatGifAutoSender(
             return
         }
 
-        val cached = cachedLayoutByWindow[session.cacheKey]
+        val cached = galleryLayoutByKey[session.galleryCacheKey()]
         val layout = WeChatVisualDetector.estimateGalleryQuickLayout(
             win = session.win,
             density = session.density,
             statusBarTopPx = session.statusBarTopPx,
             navigationBarBottomPx = session.navBarBottomPx,
-            calibratedGridTopPx = cached?.galleryGridTop,
+            calibratedGridTopPx = cached?.gridTop,
+            isBottomSheetPicker = session.isBottomSheetPicker,
         )
-        val sendCenter = cached?.gallerySendCenter ?: layout.sendButtonCenter
+        val sendCenter = cached?.sendCenter ?: layout.sendButtonCenter
         session.step3Ms = SystemClock.elapsedRealtime() - session.startedAtMs
         session.debugContext["step3SelectMs"] = session.step3Ms
         session.debugContext["gridTop"] = layout.gridTop
-        session.debugContext["gridTopCached"] = cached?.galleryGridTop != null
+        session.debugContext["gridTopCached"] = cached?.gridTop != null
         session.debugContext["checkboxPoint"] = "${layout.checkboxX.toInt()},${layout.checkboxY.toInt()}"
         session.debugContext["sendPoint"] = "${sendCenter.first.toInt()},${sendCenter.second.toInt()}"
         session.recorder.record(
             "step3_select_first_cell",
             detail = mapOf(
                 "gridTop" to layout.gridTop,
+                "isBottomSheetPicker" to session.isBottomSheetPicker,
                 "checkbox" to session.debugContext["checkboxPoint"],
                 "send" to session.debugContext["sendPoint"],
             ),
         )
         Log.i(
             TAG,
-            "WECHAT_GIF step3=${session.step3Ms}ms FAST_SELECT statusTop=${session.statusBarTopPx} navBottom=${session.navBarBottomPx} " +
+            "WECHAT_GIF step3=${session.step3Ms}ms FAST_SELECT sheet=${session.isBottomSheetPicker} " +
+                "statusTop=${session.statusBarTopPx} navBottom=${session.navBarBottomPx} " +
                 "gridTop=${layout.gridTop} checkbox=(${layout.checkboxX},${layout.checkboxY}) send=$sendCenter",
         )
         tap(layout.checkboxX, layout.checkboxY) { tapped ->
@@ -396,6 +413,20 @@ internal class WeChatGifAutoSender(
         checkboxRetried: Boolean,
         prepared: PreparedGif,
     ) {
+        // 勾选后尚未点发送就已经退回聊天窗口，说明勾选误触关闭了相册（例如底部弹层遮罩），严禁误判为发送成功。
+        if (currentWeChatWindowId() == session.chatWindowId) {
+            galleryLayoutByKey.remove(session.galleryCacheKey())
+            session.recorder.record(
+                "step4_pre_send_check",
+                TelemetryOutcomes.FAILURE,
+                detail = mapOf("reason" to "picker_dismissed_before_send", "retried" to checkboxRetried),
+            )
+            Log.w(TAG, "WECHAT_GIF GALLERY_DISMISSED_BEFORE_SEND retried=$checkboxRetried")
+            MediaStoreStager.deleteNow(service, prepared.uri)
+            session.reportFailure("GALLERY_DISMISSED_BEFORE_SEND", "微信相册意外关闭，未发送动图")
+            return
+        }
+
         val confirmed = AtomicBoolean(false)
         var clickSendMs = 0L
 
@@ -404,8 +435,8 @@ internal class WeChatGifAutoSender(
             activeWindowSignal.set(null)
             val afterWinId = currentWeChatWindowId()
             if (afterWinId == session.chatWindowId) {
-                cachedLayoutByWindow.compute(session.cacheKey) { _, old ->
-                    (old ?: CachedWeChatLayout()).copy(gallerySendCenter = sendCenter)
+                galleryLayoutByKey.compute(session.galleryCacheKey()) { _, old ->
+                    (old ?: CachedGalleryLayout()).copy(sendCenter = sendCenter)
                 }
                 session.recorder.record("step4_confirm", detail = mapOf("via" to "poll_after_wait", "retried" to checkboxRetried))
                 reportSuccess(session, clickSendMs, fallbackScreenshotUsed = checkboxRetried, prepared = prepared)
@@ -419,8 +450,8 @@ internal class WeChatGifAutoSender(
             if (changedWindowId == session.chatWindowId && confirmed.compareAndSet(false, true)) {
                 activeWindowSignal.set(null)
                 mainHandler.removeCallbacks(fallbackTask)
-                cachedLayoutByWindow.compute(session.cacheKey) { _, old ->
-                    (old ?: CachedWeChatLayout()).copy(gallerySendCenter = sendCenter)
+                galleryLayoutByKey.compute(session.galleryCacheKey()) { _, old ->
+                    (old ?: CachedGalleryLayout()).copy(sendCenter = sendCenter)
                 }
                 session.recorder.record("step4_confirm", detail = mapOf("via" to "window_event", "retried" to checkboxRetried))
                 reportSuccess(session, clickSendMs, fallbackScreenshotUsed = checkboxRetried, prepared = prepared)
@@ -464,7 +495,13 @@ internal class WeChatGifAutoSender(
             try {
                 greenBox = WeChatVisualDetector.findGreenSendButton(pixels, session.win, session.density, session.navBarBottomPx)
                 detectedGridTop = if (greenBox == null && !checkboxRetried) {
-                    WeChatVisualDetector.detectGalleryGridTop(pixels, session.win, session.density, session.statusBarTopPx)
+                    WeChatVisualDetector.detectGalleryGridTop(
+                        source = pixels,
+                        win = session.win,
+                        density = session.density,
+                        statusBarTopPx = session.statusBarTopPx,
+                        isBottomSheetPicker = session.isBottomSheetPicker,
+                    )
                 } else {
                     null
                 }
@@ -485,8 +522,8 @@ internal class WeChatGifAutoSender(
                     // 未检测到绿色发送按钮：用本张兜底截屏实测到的相册真实顶边自校准并补点一次勾选。
                     session.debugContext["detectedGridTop"] = detectedGridTop
                     val retryPoint = if (detectedGridTop != null) {
-                        cachedLayoutByWindow.compute(session.cacheKey) { _, old ->
-                            (old ?: CachedWeChatLayout()).copy(galleryGridTop = detectedGridTop)
+                        galleryLayoutByKey.compute(session.galleryCacheKey()) { _, old ->
+                            (old ?: CachedGalleryLayout()).copy(gridTop = detectedGridTop)
                         }
                         val calibrated = WeChatVisualDetector.estimateGalleryQuickLayout(
                             win = session.win,
@@ -494,6 +531,7 @@ internal class WeChatGifAutoSender(
                             statusBarTopPx = session.statusBarTopPx,
                             navigationBarBottomPx = session.navBarBottomPx,
                             calibratedGridTopPx = detectedGridTop,
+                            isBottomSheetPicker = session.isBottomSheetPicker,
                         )
                         calibrated.checkboxX to calibrated.checkboxY
                     } else {
@@ -554,8 +592,8 @@ internal class WeChatGifAutoSender(
                 return@captureScreen
             }
             val center = greenBox.centerX to greenBox.centerY
-            cachedLayoutByWindow.compute(session.cacheKey) { _, old ->
-                (old ?: CachedWeChatLayout()).copy(gallerySendCenter = center)
+            galleryLayoutByKey.compute(session.galleryCacheKey()) { _, old ->
+                (old ?: CachedGalleryLayout()).copy(sendCenter = center)
             }
             session.debugContext["fallbackSendPoint"] = "${center.first.toInt()},${center.second.toInt()}"
             session.recorder.record(
@@ -734,6 +772,9 @@ internal class WeChatGifAutoSender(
         var step2Ms: Long = 0L
         var step3Ms: Long = 0L
         var albumCacheHit: Boolean = false
+        var isBottomSheetPicker: Boolean = false
+
+        fun galleryCacheKey(): String = "$cacheKey|${if (isBottomSheetPicker) "sheet" else "full"}"
 
         fun reportFailure(errorCode: String, message: String) {
             onFinished(
@@ -757,10 +798,9 @@ internal class WeChatGifAutoSender(
         val readyAtMs: Long,
     )
 
-    private data class CachedWeChatLayout(
-        val albumCenter: Pair<Float, Float>? = null,
-        val galleryGridTop: Int? = null,
-        val gallerySendCenter: Pair<Float, Float>? = null,
+    private data class CachedGalleryLayout(
+        val gridTop: Int? = null,
+        val sendCenter: Pair<Float, Float>? = null,
     )
 
     private companion object {
@@ -772,6 +812,7 @@ internal class WeChatGifAutoSender(
         const val PLUS_PANEL_EXPAND_CACHED_PORTRAIT_MILLIS = 320L
         const val PLUS_PANEL_EXPAND_SCAN_MILLIS = 380L
         const val GALLERY_RENDER_SETTLE_MILLIS = 260L
+        const val BOTTOM_SHEET_GALLERY_SETTLE_MILLIS = 340L
         const val GALLERY_OPEN_FALLBACK_MILLIS = 750L
         const val CHECKBOX_SETTLE_MILLIS = 130L
         const val SEND_CONFIRM_WAIT_MILLIS = 480L

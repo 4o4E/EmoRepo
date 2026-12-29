@@ -10,5 +10,6 @@ local-telemetry.properties
 .DS_Store
 captures/
 dist/
+.workspace/
 *.jks
 *.keystore

@@ -199,9 +199,14 @@ object WeChatVisualDetector {
         return null
     }
 
+    /** 识别手机新版微信相册底部弹层 Activity（顶部留有半透明聊天遮罩，而非全屏 AlbumPreviewUI）。 */
+    fun isBottomSheetPickerClass(className: String): Boolean {
+        return className.contains("mediapickerui", ignoreCase = true)
+    }
+
     /**
      * 按微信 4 列相册标准布局与系统真实状态栏/导航栏高度估算第一格勾选圆圈与右下角发送按钮中心；
-     * 若已有实测校准后的 gridTop，则直接使用校准值。
+     * 兼容全屏 AlbumPreviewUI 与手机新版 75% 高度底部弹层 LocalMediaPickerUI，若已有实测校准后的 gridTop 则直接使用。
      */
     fun estimateGalleryQuickLayout(
         win: IntBox,
@@ -209,34 +214,52 @@ object WeChatVisualDetector {
         statusBarTopPx: Int = 0,
         navigationBarBottomPx: Int = 0,
         calibratedGridTopPx: Int? = null,
+        isBottomSheetPicker: Boolean = false,
     ): GalleryQuickLayout {
         val cellSize = win.width / 4
-        val topInset = effectiveTopInset(win.top, statusBarTopPx, density)
-        val estimatedGridTop = win.top + topInset + (52f * density).toInt()
+        val estimatedGridTop = if (isBottomSheetPicker) {
+            // LocalMediaPickerUI 顶部 25% 为半透明聊天遮罩，弹层内标题栏约 58dp。
+            val sheetTop = win.top + (win.height * 0.25f).toInt()
+            sheetTop + (58f * density).toInt()
+        } else {
+            val topInset = effectiveTopInset(win.top, statusBarTopPx, density)
+            win.top + topInset + (52f * density).toInt()
+        }
         val gridTop = calibratedGridTopPx ?: estimatedGridTop
         val bottomInset = if (navigationBarBottomPx > 0) navigationBarBottomPx else (32f * density).toInt()
         val sendY = (win.bottom - bottomInset - 28f * density).coerceIn(
             win.top + cellSize.toFloat(),
             win.bottom - 16f * density,
         )
+        val checkboxRatioX = if (isBottomSheetPicker) 0.80f else 0.88f
+        val checkboxRatioY = if (isBottomSheetPicker) 0.20f else 0.12f
+        val sendRightOffsetDp = if (isBottomSheetPicker) 48f else 58f
         return GalleryQuickLayout(
             gridTop = gridTop,
             cellSize = cellSize,
-            checkboxX = win.left + cellSize * 0.88f,
-            checkboxY = gridTop + cellSize * 0.12f,
-            sendButtonCenter = (win.right - 58f * density) to sendY,
+            checkboxX = win.left + cellSize * checkboxRatioX,
+            checkboxY = gridTop + cellSize * checkboxRatioY,
+            sendButtonCenter = (win.right - sendRightOffsetDp * density) to sendY,
         )
     }
 
-    /** 兜底截屏时从相册画面像素中实测 4 列图片网格真实顶边（避开标题栏左右按钮与居中标题胶囊），用于特殊 ROM/挖孔屏自校准。 */
+    /**
+     * 兜底截屏时从相册画面像素中实测 4 列图片网格真实顶边：
+     * - 底部弹层页优先定位弹层纯色标题栏下沿（避开顶部半透明聊天遮罩与标题栏图标行）；
+     * - 全屏相册页避开标题栏左右按钮与居中标题胶囊，用于特殊 ROM/挖孔屏自校准。
+     */
     fun detectGalleryGridTop(
         source: PixelSource,
         win: IntBox,
         density: Float,
         statusBarTopPx: Int = 0,
+        isBottomSheetPicker: Boolean = false,
     ): Int? {
         val cellSize = win.width / 4
         if (cellSize <= 0) return null
+        if (isBottomSheetPicker) {
+            detectBottomSheetGridTop(source, win, density)?.let { return it }
+        }
         val topInset = effectiveTopInset(win.top, statusBarTopPx, density)
         val bgX = (win.left + (win.width * 0.20f).toInt()).coerceIn(0, source.width - 1)
         val bgY = (win.top + topInset + (6f * density).toInt()).coerceIn(0, source.height - 1)
@@ -267,6 +290,88 @@ object WeChatVisualDetector {
             }
             if (totalSamples > 0 && diffCount * 4 >= totalSamples) return y
             y += 2
+        }
+        return null
+    }
+
+    private fun detectBottomSheetGridTop(
+        source: PixelSource,
+        win: IntBox,
+        density: Float,
+    ): Int? {
+        if (win.width <= 0 || win.height <= 0) return null
+        val scanStart = (win.top + (win.height * 0.16f).toInt()).coerceIn(win.top, source.height - 1)
+        val scanEnd = (win.top + (win.height * 0.44f).toInt()).coerceIn(scanStart, source.height - 1)
+        val sampleXs = buildList {
+            fun addSpan(startRatio: Float, endRatio: Float) {
+                var x = (win.left + (win.width * startRatio).toInt()).coerceIn(0, source.width - 1)
+                val end = (win.left + (win.width * endRatio).toInt()).coerceIn(x, source.width)
+                while (x < end) {
+                    add(x)
+                    x += 8
+                }
+            }
+            addSpan(0.18f, 0.30f)
+            addSpan(0.44f, 0.56f)
+            addSpan(0.70f, 0.84f)
+        }
+        if (sampleXs.size < 4) return null
+
+        // 定位弹层标题栏的最后一条纯色水平留白带（至少 6dp 高），其正下方即为 4 列缩略图网格顶边。
+        val minBandSteps = ((6f * density).toInt() / 2).coerceAtLeast(3)
+        var lastBandEnd = -1
+        var lastBandColor = 0
+        var curStart = -1
+        var curColor = 0
+        var curSteps = 0
+
+        var y = scanStart
+        while (y <= scanEnd) {
+            val firstPixel = source.pixelAt(sampleXs[0], y)
+            var uniform = true
+            for (i in 1 until sampleXs.size) {
+                if (colorDistance(source.pixelAt(sampleXs[i], y), firstPixel) > 12) {
+                    uniform = false
+                    break
+                }
+            }
+            if (uniform) {
+                if (curStart >= 0 && colorDistance(firstPixel, curColor) <= 12) {
+                    curSteps++
+                } else {
+                    if (curStart >= 0 && curSteps >= minBandSteps) {
+                        lastBandEnd = y - 2
+                        lastBandColor = curColor
+                    }
+                    curStart = y
+                    curColor = firstPixel
+                    curSteps = 1
+                }
+            } else {
+                if (curStart >= 0 && curSteps >= minBandSteps) {
+                    lastBandEnd = y - 2
+                    lastBandColor = curColor
+                }
+                curStart = -1
+                curSteps = 0
+            }
+            y += 2
+        }
+        if (curStart >= 0 && curSteps >= minBandSteps) {
+            lastBandEnd = scanEnd
+            lastBandColor = curColor
+        }
+        if (lastBandEnd < 0) return null
+
+        val gridScanEnd = (lastBandEnd + (24f * density).toInt()).coerceAtMost(source.height - 1)
+        var gy = lastBandEnd
+        while (gy <= gridScanEnd) {
+            var diffCount = 0
+            for (x in sampleXs) {
+                if (colorDistance(source.pixelAt(x, gy), lastBandColor) > 22) diffCount++
+            }
+            if (diffCount * 4 >= sampleXs.size) return gy
+            gy += 2
         }
         return null
     }

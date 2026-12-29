@@ -179,6 +179,78 @@ class OverlayCoreTest {
         assertEquals(1500f, green.centerY, 4f)
     }
 
+    @Test
+    fun `estimates LocalMediaPickerUI bottom sheet layout inside measured CPH2653 bounds`() {
+        assertTrue(WeChatVisualDetector.isBottomSheetPickerClass("com.tencent.mm.plugin.picker.LocalMediaPickerUI"))
+        assertTrue(!WeChatVisualDetector.isBottomSheetPickerClass("com.tencent.mm.plugin.gallery.ui.AlbumPreviewUI"))
+        assertTrue(!WeChatVisualDetector.isBottomSheetPickerClass(""))
+
+        val win = IntBox(left = 0, top = 0, right = 1080, bottom = 2376)
+        val layout = WeChatVisualDetector.estimateGalleryQuickLayout(
+            win = win,
+            density = 3f,
+            statusBarTopPx = 120,
+            navigationBarBottomPx = 48,
+            isBottomSheetPicker = true,
+        )
+        assertEquals(270, layout.cellSize)
+        assertEquals(768, layout.gridTop)
+        // 实测 CPH2653 picker2.png 第一格勾选圆圈位于 x=[185..243], y=[797..855]
+        assertTrue(layout.checkboxX in 185f..243f)
+        assertTrue(layout.checkboxY in 797f..855f)
+        // 实测 CPH2653 picker2.png 绿色「发送(1)」按钮位于 x=[836..1036], y=[2209..2294]
+        assertTrue(layout.sendButtonCenter.first in 836f..1036f)
+        assertTrue(layout.sendButtonCenter.second in 2209f..2294f)
+    }
+
+    @Test
+    fun `detects bottom sheet gridTop across dark and light themes with dimmed chat scrim`() {
+        val win = IntBox(0, 0, 1080, 2376)
+
+        fun assertSheetTheme(scrimBg: Int, bubbleColor: Int, headerBg: Int, iconColor: Int, gridDivider: Int) {
+            val canvas = SyntheticCanvas(width = 1080, height = 2376, background = scrimBg)
+            // 顶部 25% 半透明聊天遮罩上的聊天气泡
+            canvas.fillRect(140, 260, 620, 420, bubbleColor)
+            canvas.fillRect(460, 460, 940, 560, bubbleColor)
+            // 75% 高度底部弹层标题栏（y=594..766）及其中间图标行（y=656..705）
+            canvas.fillRect(0, 594, 1080, 767, headerBg)
+            canvas.fillRect(60, 660, 980, 704, iconColor)
+            // 网格顶边与首行缩略图
+            canvas.fillRect(0, 767, 1080, 772, gridDivider)
+            canvas.fillRect(0, 772, 270, 1042, rgb(20, 80, 160))
+            canvas.fillRect(270, 772, 540, 1042, rgb(210, 90, 40))
+            canvas.fillRect(540, 772, 810, 1042, rgb(40, 150, 90))
+            canvas.fillRect(810, 772, 1080, 1042, rgb(180, 60, 140))
+
+            val detected = WeChatVisualDetector.detectGalleryGridTop(
+                source = canvas,
+                win = win,
+                density = 3f,
+                statusBarTopPx = 120,
+                isBottomSheetPicker = true,
+            )
+            assertNotNull(detected)
+            assertTrue("expected gridTop near 768..774, got $detected", detected!! in 766..776)
+        }
+
+        // 深色模式（匹配 picker1.png / picker2.png 实测色值）
+        assertSheetTheme(
+            scrimBg = rgb(56, 94, 96),
+            bubbleColor = rgb(36, 56, 58),
+            headerBg = rgb(44, 44, 44),
+            iconColor = rgb(210, 210, 210),
+            gridDivider = rgb(25, 25, 25),
+        )
+        // 浅色模式
+        assertSheetTheme(
+            scrimBg = rgb(140, 140, 140),
+            bubbleColor = rgb(175, 175, 175),
+            headerBg = rgb(247, 247, 247),
+            iconColor = rgb(30, 30, 30),
+            gridDivider = rgb(235, 235, 235),
+        )
+    }
+
     private fun rgb(r: Int, g: Int, b: Int): Int =
         (0xFF shl 24) or ((r and 0xFF) shl 16) or ((g and 0xFF) shl 8) or (b and 0xFF)
 
