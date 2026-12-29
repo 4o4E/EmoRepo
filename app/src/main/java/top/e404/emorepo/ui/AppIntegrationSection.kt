@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -21,6 +23,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -29,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -57,6 +61,8 @@ fun AppIntegrationSection(
     wechatIntegrationMode: WechatIntegrationMode,
     qqOverlayTriggerMode: OverlayTriggerMode,
     wechatOverlayTriggerMode: OverlayTriggerMode,
+    qqStaticToGif: Boolean,
+    wechatStaticToGif: Boolean,
     floatingBallLabel: String,
     onUpdate: (
         qqMode: QqIntegrationMode,
@@ -64,6 +70,7 @@ fun AppIntegrationSection(
         qqTrigger: OverlayTriggerMode,
         wechatTrigger: OverlayTriggerMode,
     ) -> Unit,
+    onStaticToGifChange: (qqEnabled: Boolean, wechatEnabled: Boolean) -> Unit,
     onFloatingBallLabelChange: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -124,6 +131,12 @@ fun AppIntegrationSection(
                     onUpdate(qqIntegrationMode, wechatIntegrationMode, trigger, wechatOverlayTriggerMode)
                 },
             )
+            StaticToGifToggleRow(
+                title = "QQ 静图转 GIF 发送",
+                subtitle = "以表情样式渲染（保留透明底、不改原图）。",
+                checked = qqStaticToGif,
+                onCheckedChange = { checked -> onStaticToGifChange(checked, wechatStaticToGif) },
+            )
         }
 
         Text("微信接入模式", style = MaterialTheme.typography.labelLarge)
@@ -149,6 +162,12 @@ fun AppIntegrationSection(
                 onSelect = { trigger ->
                     onUpdate(qqIntegrationMode, wechatIntegrationMode, qqOverlayTriggerMode, trigger)
                 },
+            )
+            StaticToGifToggleRow(
+                title = "微信静图转 GIF 发送",
+                subtitle = "走相册发成 [动画表情]（保留透明底、不改原图，耗时略增）。",
+                checked = wechatStaticToGif,
+                onCheckedChange = { checked -> onStaticToGifChange(qqStaticToGif, checked) },
             )
         }
 
@@ -254,6 +273,33 @@ fun AppIntegrationSection(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun StaticToGifToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            modifier = Modifier.weight(1f).padding(end = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(title, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 

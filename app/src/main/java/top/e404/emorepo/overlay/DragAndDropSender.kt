@@ -280,9 +280,9 @@ internal class DragAndDropSender(
             return
         }
 
-        // 等待无障碍锚点窗口完成输入通道注册后再派发单段拖放手势，避免首帧丢失 DOWN。
-        anchor.postDelayed({
-            if (completed.get()) return@postDelayed
+        // 等待无障碍锚点窗口完成首帧布局绘制并注册输入通道后再派发拖放手势；若首轮按下落空则立即补发一次。
+        fun dispatchDragGesture(attempt: Int) {
+            if (completed.get()) return
             val location = IntArray(2).also(anchor::getLocationOnScreen)
             val fromX = location[0] + anchor.width / 2f
             val fromY = location[1] + anchor.height / 2f
@@ -297,29 +297,43 @@ internal class DragAndDropSender(
                 GestureDescription.Builder().addStroke(stroke).build(),
                 object : AccessibilityService.GestureResultCallback() {
                     override fun onCompleted(gestureDescription: GestureDescription?) {
-                        recorder.record("gesture_completed")
+                        if (!dragStarted.get() && attempt == 0 && !completed.get()) {
+                            recorder.record(
+                                "gesture_missed_anchor",
+                                TelemetryOutcomes.FALLBACK_SUCCESS,
+                                detail = mapOf("retry" to 1),
+                            )
+                            mainHandler.postDelayed({ dispatchDragGesture(attempt = 1) }, ANCHOR_RETRY_DELAY_MILLIS)
+                            return
+                        }
+                        recorder.record("gesture_completed", detail = mapOf("attempt" to attempt))
                         mainHandler.postDelayed({
                             finishOnce(false, "DRAG_END_TIMEOUT", "等待拖放回执超时")
                         }, DRAG_END_TIMEOUT_MILLIS)
                     }
 
                     override fun onCancelled(gestureDescription: GestureDescription?) {
-                        recorder.record("gesture_cancelled", TelemetryOutcomes.FAILURE)
+                        recorder.record("gesture_cancelled", TelemetryOutcomes.FAILURE, detail = mapOf("attempt" to attempt))
                         finishOnce(false, "DRAG_GESTURE_CANCELLED", "拖放手势被中断")
                     }
                 },
                 null,
             )
             if (!dispatched) {
-                recorder.record("dispatch_gesture", TelemetryOutcomes.FAILURE)
+                recorder.record("dispatch_gesture", TelemetryOutcomes.FAILURE, detail = mapOf("attempt" to attempt))
                 finishOnce(false, "DISPATCH_GESTURE_FAILED", "无法派发无障碍手势")
             }
-        }, ANCHOR_READY_DELAY_MILLIS)
+        }
+
+        anchor.postOnAnimation {
+            anchor.postDelayed({ dispatchDragGesture(attempt = 0) }, ANCHOR_READY_DELAY_MILLIS)
+        }
     }
 
     private companion object {
         const val TAG = "EmoRepo-Overlay"
-        const val ANCHOR_READY_DELAY_MILLIS = 70L
+        const val ANCHOR_READY_DELAY_MILLIS = 100L
+        const val ANCHOR_RETRY_DELAY_MILLIS = 80L
         const val DRAG_GESTURE_MILLIS = 460L
         const val DRAG_END_TIMEOUT_MILLIS = 700L
     }

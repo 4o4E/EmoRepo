@@ -80,6 +80,8 @@ class SettingsStore(context: Context) {
                 preferences.getString(KEY_WECHAT_OVERLAY_TRIGGER_MODE, null),
                 OverlayTriggerMode.FLOATING_BALL,
             ),
+            qqAccessibilityStaticToGif = preferences.getBoolean(KEY_QQ_ACCESSIBILITY_STATIC_TO_GIF, false),
+            wechatAccessibilityStaticToGif = preferences.getBoolean(KEY_WECHAT_ACCESSIBILITY_STATIC_TO_GIF, false),
             floatingBallLabel = preferences.getString(KEY_FLOATING_BALL_LABEL, null)
                 ?.let { raw -> runCatching { validateFloatingBallLabel(raw) }.getOrNull() }
                 ?: DEFAULT_FLOATING_BALL_LABEL,
@@ -104,6 +106,8 @@ class SettingsStore(context: Context) {
             putString(KEY_WECHAT_INTEGRATION_MODE, valid.wechatIntegrationMode.name)
             putString(KEY_QQ_OVERLAY_TRIGGER_MODE, valid.qqOverlayTriggerMode.name)
             putString(KEY_WECHAT_OVERLAY_TRIGGER_MODE, valid.wechatOverlayTriggerMode.name)
+            putBoolean(KEY_QQ_ACCESSIBILITY_STATIC_TO_GIF, valid.qqAccessibilityStaticToGif)
+            putBoolean(KEY_WECHAT_ACCESSIBILITY_STATIC_TO_GIF, valid.wechatAccessibilityStaticToGif)
             putString(KEY_FLOATING_BALL_LABEL, valid.floatingBallLabel)
             putBoolean(KEY_TELEMETRY_ENABLED, valid.telemetryEnabled)
         }
@@ -202,6 +206,8 @@ class SettingsStore(context: Context) {
         private const val KEY_WECHAT_INTEGRATION_MODE = "wechat_integration_mode"
         private const val KEY_QQ_OVERLAY_TRIGGER_MODE = "qq_overlay_trigger_mode"
         private const val KEY_WECHAT_OVERLAY_TRIGGER_MODE = "wechat_overlay_trigger_mode"
+        private const val KEY_QQ_ACCESSIBILITY_STATIC_TO_GIF = "qq_accessibility_static_to_gif"
+        private const val KEY_WECHAT_ACCESSIBILITY_STATIC_TO_GIF = "wechat_accessibility_static_to_gif"
         private const val KEY_FLOATING_BALL_LABEL = "floating_ball_label"
         private const val KEY_TELEMETRY_ENABLED = "telemetry_enabled"
         private const val KEY_TELEMETRY_INSTALL_ID = "telemetry_install_id"

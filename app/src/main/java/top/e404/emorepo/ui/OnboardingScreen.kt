@@ -271,8 +271,11 @@ private fun AccessibilitySetupStep(state: EmoRepoState) {
                 wechatIntegrationMode = current.wechatIntegrationMode,
                 qqOverlayTriggerMode = current.qqOverlayTriggerMode,
                 wechatOverlayTriggerMode = current.wechatOverlayTriggerMode,
+                qqStaticToGif = current.qqAccessibilityStaticToGif,
+                wechatStaticToGif = current.wechatAccessibilityStaticToGif,
                 floatingBallLabel = current.floatingBallLabel,
                 onUpdate = state::updateIntegrationSettings,
+                onStaticToGifChange = state::updateStaticToGifSettings,
                 onFloatingBallLabelChange = state::updateFloatingBallLabel,
             )
         }

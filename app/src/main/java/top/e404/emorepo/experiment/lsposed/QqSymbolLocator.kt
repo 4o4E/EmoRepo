@@ -320,9 +320,11 @@ internal object QqSymbolLocator {
             displayName = "QQ 聊天输入栏初始化方法",
             traitStrings = arrayOf("updateFunBtn"),
             matchAll = true,
-            packagePrefix = "",
+            packagePrefix = "com.tencent.mobileqq.aio.input.",
             validator = { method ->
-                !Modifier.isStatic(method.modifiers) && method.returnType == Void.TYPE
+                !Modifier.isStatic(method.modifiers) &&
+                    method.returnType == Void.TYPE &&
+                    method.declaringClass.name.startsWith("com.tencent.mobileqq.aio.input.")
             },
         ),
         GUILD_EMOJI_BUTTON_CREATE(

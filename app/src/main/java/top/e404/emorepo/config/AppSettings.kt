@@ -41,6 +41,8 @@ data class AppSettings(
     val wechatIntegrationMode: WechatIntegrationMode = WechatIntegrationMode.DISABLED,
     val qqOverlayTriggerMode: OverlayTriggerMode = OverlayTriggerMode.FLOATING_BALL,
     val wechatOverlayTriggerMode: OverlayTriggerMode = OverlayTriggerMode.FLOATING_BALL,
+    val qqAccessibilityStaticToGif: Boolean = false,
+    val wechatAccessibilityStaticToGif: Boolean = false,
     val floatingBallLabel: String = DEFAULT_FLOATING_BALL_LABEL,
     val telemetryEnabled: Boolean = true,
 ) {
@@ -51,6 +53,15 @@ data class AppSettings(
         WECHAT_PACKAGE_NAME ->
             wechatOverlayTriggerMode.takeIf { wechatIntegrationMode == WechatIntegrationMode.ACCESSIBILITY }
         else -> null
+    }
+
+    /** 返回该前台包名在无障碍发送静态图时是否应临时转为 GIF 以表情形式渲染。 */
+    fun shouldConvertStaticToGif(packageName: String): Boolean = when (packageName) {
+        QQ_PACKAGE_NAME ->
+            qqIntegrationMode == QqIntegrationMode.ACCESSIBILITY && qqAccessibilityStaticToGif
+        WECHAT_PACKAGE_NAME ->
+            wechatIntegrationMode == WechatIntegrationMode.ACCESSIBILITY && wechatAccessibilityStaticToGif
+        else -> false
     }
 
     fun isAccessibilityOverlayEnabledForAnyApp(): Boolean =

@@ -46,6 +46,9 @@ class EmoRepoAccessibilityService : AccessibilityService() {
     private val usageWorker = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "EmoRepo-Overlay-Usage").apply { isDaemon = true }
     }
+    private val gifConvertWorker = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "EmoRepo-Overlay-GifConvert").apply { isDaemon = true }
+    }
     private val sendingInProgress = AtomicBoolean(false)
 
     private lateinit var settingsStore: SettingsStore
@@ -231,14 +234,99 @@ class EmoRepoAccessibilityService : AccessibilityService() {
     ) {
         if (!sendingInProgress.compareAndSet(false, true)) return
         val startedAtMs = SystemClock.elapsedRealtime()
+        val settings = settingsStore.load()
+        val convertStaticToGif = !item.animated && settings.shouldConvertStaticToGif(targetPackage)
+
+        if (convertStaticToGif) {
+            dismissPanel(restoreBall = false)
+            gifConvertWorker.execute {
+                val convertStart = SystemClock.elapsedRealtime()
+                val converted = runCatching {
+                    StaticGifSendCache.convertOrCached(applicationContext, file)
+                }
+                val convertMs = SystemClock.elapsedRealtime() - convertStart
+                converted.onFailure { error ->
+                    DiagnosticLogger.error(
+                        "overlay_send",
+                        "static_to_gif_failed",
+                        "静图转 GIF 失败",
+                        fields = mapOf("targetPackage" to targetPackage, "convertMs" to convertMs),
+                        error = error,
+                    )
+                    val failedMetrics = OverlaySendMetrics(
+                        channel = if (targetPackage == WECHAT_PACKAGE_NAME) "wechat_gif_gallery" else "qq_drag",
+                        targetPackage = targetPackage,
+                        animated = true,
+                        totalMillis = SystemClock.elapsedRealtime() - startedAtMs,
+                        detail = mapOf(
+                            "convertedStaticToGif" to true,
+                            "gifConvertMs" to convertMs,
+                            "sourceMimeType" to item.mimeType,
+                        ),
+                        errorCode = "STATIC_TO_GIF_FAILED",
+                        error = error,
+                    )
+                    mainHandler.post {
+                        finishSend(targetPackage, item, false, failedMetrics, "静图转 GIF 失败，已取消发送")
+                    }
+                }.onSuccess { result ->
+                    val convertDetail = mapOf(
+                        "convertedStaticToGif" to true,
+                        "gifConvertMs" to convertMs,
+                        "gifCacheHit" to result.cacheHit,
+                        "gifBytes" to result.outputBytes,
+                    )
+                    mainHandler.post {
+                        dispatchPreparedFile(
+                            targetPackage = targetPackage,
+                            item = item,
+                            file = result.gifFile,
+                            mimeType = "image/gif",
+                            animated = true,
+                            startedAtMs = startedAtMs,
+                            alreadyDismissed = true,
+                            dismissPanel = dismissPanel,
+                            extraDetail = convertDetail,
+                        )
+                    }
+                }
+            }
+            return
+        }
+
+        dispatchPreparedFile(
+            targetPackage = targetPackage,
+            item = item,
+            file = file,
+            mimeType = item.mimeType,
+            animated = item.animated,
+            startedAtMs = startedAtMs,
+            alreadyDismissed = false,
+            dismissPanel = dismissPanel,
+            extraDetail = emptyMap(),
+        )
+    }
+
+    private fun dispatchPreparedFile(
+        targetPackage: String,
+        item: SharedPanelItem,
+        file: File,
+        mimeType: String,
+        animated: Boolean,
+        startedAtMs: Long,
+        alreadyDismissed: Boolean,
+        dismissPanel: () -> Unit,
+        extraDetail: Map<String, Any?>,
+    ) {
         val useWeChatGifAuto = targetPackage == WECHAT_PACKAGE_NAME &&
-            item.animated &&
+            animated &&
             Build.VERSION.SDK_INT >= 30
 
         if (useWeChatGifAuto) {
-            dismissPanel(restoreBall = false)
+            if (!alreadyDismissed) dismissPanel(restoreBall = false)
             weChatGifSender.send(file = file, startedAtMs = startedAtMs) { success, metrics, errorMessage ->
-                finishSend(targetPackage, item, success, metrics, errorMessage)
+                val merged = metrics?.copy(detail = metrics.detail + extraDetail)
+                finishSend(targetPackage, item, success, merged, errorMessage)
             }
             return
         }
@@ -246,12 +334,13 @@ class EmoRepoAccessibilityService : AccessibilityService() {
         dragSender.send(
             targetPackage = targetPackage,
             file = file,
-            mimeType = item.mimeType,
-            animated = item.animated,
+            mimeType = mimeType,
+            animated = animated,
             startedAtMs = startedAtMs,
-            onBeforeDrag = { dismissPanel(restoreBall = false) },
+            onBeforeDrag = { if (!alreadyDismissed) dismissPanel(restoreBall = false) },
         ) { success, metrics, errorMessage ->
-            finishSend(targetPackage, item, success, metrics, errorMessage)
+            val merged = metrics?.copy(detail = metrics.detail + extraDetail)
+            finishSend(targetPackage, item, success, merged, errorMessage)
         }
     }
 

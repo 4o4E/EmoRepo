@@ -329,6 +329,27 @@ class EmoRepoState(
         }
     }
 
+    /** QQ / 微信无障碍静图转 GIF 发送属于 App 本地配置，切换后立即保存生效。 */
+    fun updateStaticToGifSettings(qqEnabled: Boolean, wechatEnabled: Boolean) {
+        if (
+            settings.qqAccessibilityStaticToGif == qqEnabled &&
+            settings.wechatAccessibilityStaticToGif == wechatEnabled
+        ) return
+        val updated = settings.copy(
+            qqAccessibilityStaticToGif = qqEnabled,
+            wechatAccessibilityStaticToGif = wechatEnabled,
+        ).validated()
+        settings = updated
+        scope.launch {
+            withContext(Dispatchers.IO) { settingsStore.save(updated) }
+            DiagnosticLogger.info(
+                "settings",
+                "static_to_gif_saved",
+                fields = mapOf("qq" to qqEnabled, "wechat" to wechatEnabled),
+            )
+        }
+    }
+
     /** 诊断上报开关属于 App 本地配置，切换后立即生效并同步更新上报器状态。 */
     fun updateTelemetryEnabled(enabled: Boolean) {
         if (settings.telemetryEnabled == enabled) return
