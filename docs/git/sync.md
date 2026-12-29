@@ -78,10 +78,10 @@
 
 ## 2026-08-26 GitHub 真机代理验证
 
-- 创建 private 测试仓库 `4o4E/emorepo-integration-test`，从 `F:\Desktop\face` 的已提交历史复制，不包含来源工作树中未提交的 `recent/404E.csv`。
-- 独立副本将旧 `index.json` 转换为当前根/包内 `index.jsonl`，并在校验字节一致后删除 2 个重复 MD5 文件；协议转换提交为 `8408305`。
-- Android 测试机通过当前 VPN/代理完成 private 仓库完整 clone、创建提交、fetch/rebase、push 和第二次完整 clone 校验，耗时 290 秒。
-- Android 推送提交为 `92fb9b5 test: 验证 Android 代理推送`，二次 clone 读取到相同标记内容。
+- 使用临时私有测试仓库验证 GitHub 代理链路，内容从本地真实表情仓库的已提交历史复制，不包含来源工作树中未提交的 `recent/404E.csv`。
+- 临时副本将旧 `index.json` 转换为当前根/包内 `index.jsonl`，并在校验字节一致后删除 2 个重复 MD5 文件。
+- Android 测试机通过当前 VPN/代理完成测试仓库完整 clone、创建提交、fetch/rebase、push 和第二次完整 clone 校验，耗时 290 秒。
+- Android 推送 `test: 验证 Android 代理推送` 提交，二次 clone 读取到相同标记内容。
 - 测试使用一次性 app 私有 Token 文件；无论成功失败均在 `finally` 删除。验收后已确认临时 Token 和约 4 GiB 双克隆缓存均不存在。
 
 ## 2026-09-01 网络等待与 Provider 并发回归
