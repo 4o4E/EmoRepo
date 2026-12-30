@@ -1,9 +1,19 @@
-# QQ 官方机器人表情收录脚本
+# QQ 官方机器人表情收录
 
-- 状态：`verified`
+- Node.js 伴生脚本状态：`verified`
+- Android App 内置版状态：`implemented`
 - 更新：2026-12-30
 
-面向无障碍模式（无 QQ LSPosed 反向导入能力）的独立伴生脚本，运行于 Node.js 20+（目录 `scripts/qqbot/`，不参与 Android App 构建）。用户私聊转发或发送表情给 QQ 官方机器人后，脚本自动下载、校验格式、按 [`protocol.md`](protocol.md) 写入本地表情仓库并同步推送到远端 Git 仓库。
+面向无障碍模式（无 QQ LSPosed 反向导入能力）的 QQ 官方机器人表情收录能力，提供两种形态并共用同一套 QQ OpenAPI v2 协议、一次性内存配对码、消息回执模板与 EmoRepo 数据协议：
+
+1. **独立 Node.js 伴生脚本**（目录 `scripts/qqbot/`）：适合 NAS、VPS、电脑或备用机 24 小时自托管。
+2. **EmoRepo Android App 内置模块**（包 `top.e404.emorepo.qqbot`，纯 Kotlin 实现，不在 App 内运行 Node）：适合主力手机直接使用，复用 App 私有仓库与 Keystore，默认关闭且关闭时零运行时开销。
+
+---
+
+## 一、独立 Node.js 伴生脚本（`scripts/qqbot/`）
+
+面向外部主机的独立 Node.js 20+ 服务脚本（不参与 Android App 构建）。用户私聊转发或发送表情给 QQ 官方机器人后，脚本自动下载、校验格式、按 [`protocol.md`](protocol.md) 写入本地表情仓库并同步推送到远端 Git 仓库。
 
 ## 1. 接入通道、启动校验与事件边界
 
@@ -103,3 +113,47 @@ QQ 开放平台单聊事件只提供机器人维度隔离的 `user_openid`（非
 
 - 严禁在日志、错误消息或 `.git/config` 中记录 `QQ_BOT_SECRET`、`access_token`、`GIT_TOKEN`。
 - `scripts/qqbot/README.md` 提供完整的 QQ 开放平台配置、一次性配对码说明、`.env` 参数表及后台常驻启动说明。
+
+---
+
+## 二、EmoRepo Android App 内置版（纯 Kotlin，`implemented`）
+
+在 EmoRepo Android App 内以纯 Kotlin 模块 `top.e404.emorepo.qqbot` 提供同一套 QQ 官方机器人私聊收图能力，**不依赖也不在 App 内运行 Node.js**，并与 `scripts/qqbot/` 保持一致的用户可观察交互语义。
+
+### 1. 关闭零开销与按需运行原则
+
+- 总开关默认**关闭**；关闭状态下不初始化 OkHttp/WebSocket、不发起网络请求、不启动前台服务、不申请通知权限、不触碰仓库锁或 JGit。
+- 开启总开关前执行严格前置校验（fast-fail）：必须已完成仓库初始化、已填写 `AppID`、Keystore 中已保存 `AppSecret`、已选择 `DEFAULT_PACKAGE` 且该表情包当前存在于仓库中（绝不自动建包）；任一条件不满足则拒绝开启并明确报错。
+- 若用户选择「随无障碍服务运行」但 EmoRepo 无障碍服务未开启，提示并引导开启无障碍，不静默回退到前台服务。
+
+### 2. 双保活模式（用户自选）与开机恢复
+
+用户可在内置机器人设置页自由切换以下两种保活模式（默认选中「随无障碍服务运行」）：
+
+1. **随无障碍服务模式（`ACCESSIBILITY_SERVICE`，默认）**：
+   - 将机器人网关生命周期绑定到 `EmoRepoAccessibilityService`（`onServiceConnected` 时按开关启动，`onDestroy` 时断开），无需通知权限，状态栏无常驻通知。
+2. **前台服务模式（`FOREGROUND_SERVICE`）**：
+   - 启动 `QqBotForegroundService`（`foregroundServiceType="remoteMessaging"`，避开 Android 15+ `dataSync` 的 6 小时运行时长上限），显示低打扰可静音常驻通知，点击通知返回机器人设置页。
+   - Android 13+ 仅在用户开启该模式时按需申请 `POST_NOTIFICATIONS` 权限；不依赖无障碍服务是否开启。
+   - 提供独立的「开机自动启动」开关（默认关闭）；仅当总开关开启、处于前台服务模式且开启开机自启时，`QqBotBootReceiver` 才在 `ACTION_BOOT_COMPLETED` 后自动拉起前台服务。
+
+切换模式、切换开机自启或关闭总开关即时生效，立刻停止旧宿主并按新配置重新衔接。
+
+### 3. Kotlin 协议、入库与同步链路
+
+- **网络与网关**：使用 OkHttp 实现 `QqBotApiClient`（`POST https://bots.qq.com/app/getAppAccessToken` 缓存刷新、`GET https://api.sgroup.qq.com/gateway`、`POST /v2/users/{user_openid}/messages` 被动回复递增 `msg_seq`、64 MiB 有界附件下载）与 `QqBotGatewayClient`（WebSocket `GROUP_AND_C2C_EVENT` 订阅、心跳、断线重连/Resume）。
+- **异步启动与防 ANR**：Keystore 解密、仓库扫描校验与网关建连全部在后台 IO 协程执行并带启动代次防竞态；前台服务仅在 App 进入前台、设置页主动开启或开机广播时合法拉起，配置校验失败（如默认表情包被删/改名）自动停止残留前台服务。
+- **凭据安全**：`AppSecret` 与 Git Token 复用共用 Android Keystore `AES/GCM/NoPadding` 存储基座加密保存，永不回显，不进入仓库与备份，日志与错误消息严格脱敏。
+- **一次性内存配对码**：
+  - 支持可选手动填写 `ALLOWED_USER_OPENIDS`（逗号分隔）；留空且无已保存 `pairedUserOpenid` 时，每次启动服务仅在内存中生成一次性随机配对码（兼容手机中文输入法全角连字符 `－`），在设置页展示并提供一键复制。
+  - 配对成功后立即持久化 `pairedUserOpenid` 到私有配置、销毁内存配对码并回复 `MSG_PAIRING_SUCCESS`；此后重启不再生成配对码。设置页提供「解除绑定」按钮以便重新配对。
+- **本地入库与独立无感防抖同步**：
+  - 收到授权用户私聊图片附件后，立即下载并通过既有 `ImageContentInspector` 魔数校验（`png` / `jpg` / `gif` / `webp`），调用既有 `EmoticonRepository.import(defaultPackage, ...)` 原子写入私有仓库首行并通知 UI/悬浮窗刷新（**本机立即可用**）。
+  - 重复项回复 `MSG_ON_DUPLICATE`，非图片/无附件回复 `MSG_UNSUPPORTED`；新增项若 `MSG_ON_ADDED` 非空则立即回复，并登记入 Bot 专属无感尾沿防抖批次（默认 `5` 秒，可设为 `0` 立即同步）。
+  - 防抖到期后由独立 Kotlin 同步协程调用既有 `GitSyncExecutor`（共享同一 `RepositoryLocks` 同步互斥锁、JGit HTTPS 认证与 `ProtocolConflictResolver` 三方自动解冲突），使用 Bot 配置的 `commitMessage`（默认 `更新表情`，支持 `<package>`、`<count>` 占位符）完成提交、变基与推送。
+  - 推送成功后取最新 7 位短提交哈希与本批最新 `msg_id` 被动回复 `MSG_ON_PUSHED`（默认 `已添加到<package>表情包中`，置空跳过）；推送失败回复脱敏后的 `MSG_ON_ERROR`，并同步调度既有 `GitSyncScheduler` 后台重试兜底，确保已落盘本机的表情在网络恢复后自动补推。
+
+### 4. 设置页入口与文案配置
+
+- 主设置页仅增加一张简洁状态卡片「QQ 官方机器人收录」（展示当前状态 + 进入配置按钮），点击进入独立页面 `QqBotSettingsScreen`，保持主设置页简洁。
+- 主区域聚焦必填配置：总开关与实时状态、`AppID`（附「前往开放平台」直达 `https://q.qq.com/qqbot/dashboard/`）、`AppSecret`（开启总开关或点保存配置时自动一并加密落盘）、默认表情包平铺选择、一次性配对码展示复制与解除绑定；保活方式、开机自启、白名单、防抖秒数、Git 提交说明与 6 个阶段回复文案归入默认收起的「高级设置」，关键项旁提供 `?` 按钮点击展示 Tooltip 说明。

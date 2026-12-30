@@ -32,6 +32,8 @@ import top.e404.emorepo.git.GitSyncScheduler
 import top.e404.emorepo.panel.LocalPanelBackend
 import top.e404.emorepo.panel.SharedEmoticonPanelController
 import top.e404.emorepo.panel.SharedPanelItem
+import top.e404.emorepo.qqbot.QqBotRuntime
+import top.e404.emorepo.qqbot.QqBotSettingsStore
 import top.e404.emorepo.repository.RecentUsageRepository
 
 /**
@@ -76,9 +78,13 @@ class EmoRepoAccessibilityService : AccessibilityService() {
         activeInstance = this
         DiagnosticLogger.info("overlay_service", "connected")
         syncOverlayForCurrentForeground()
+        if (QqBotSettingsStore(applicationContext).load().enabled) {
+            QqBotRuntime.onAccessibilityConnected(applicationContext)
+        }
     }
 
     override fun onDestroy() {
+        QqBotRuntime.onAccessibilityDisconnected()
         if (activeInstance === this) activeInstance = null
         dismissPanel(restoreBall = false)
         if (::floatingBall.isInitialized) floatingBall.hide()

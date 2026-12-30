@@ -5,6 +5,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import top.e404.emorepo.diagnostics.TelemetryReporter
+import top.e404.emorepo.qqbot.QqBotRuntime
+import top.e404.emorepo.qqbot.QqBotSettingsStore
 import top.e404.emorepo.ui.EmoRepoApp
 import top.e404.emorepo.ui.EmoRepoTheme
 
@@ -16,6 +18,13 @@ class MainActivity : ComponentActivity() {
             EmoRepoTheme {
                 EmoRepoApp()
             }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (QqBotSettingsStore(this).load().enabled) {
+            QqBotRuntime.onAppForegrounded(this)
         }
     }
 

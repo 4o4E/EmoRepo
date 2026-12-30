@@ -20,6 +20,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,11 +41,21 @@ import top.e404.emorepo.BuildConfig
 import top.e404.emorepo.config.MaintenancePhase
 import top.e404.emorepo.config.SyncPhase
 import top.e404.emorepo.diagnostics.TelemetryReporter
+import top.e404.emorepo.qqbot.QqBotKeepAliveMode
+import top.e404.emorepo.qqbot.QqBotRuntime
+import top.e404.emorepo.qqbot.QqBotRuntimePhase
+import top.e404.emorepo.qqbot.QqBotSettingsStore
 import top.e404.emorepo.update.AppUpdatePhase
 
 @Composable
-fun SettingsScreen(state: EmoRepoState, onBack: () -> Unit) {
+fun SettingsScreen(
+    state: EmoRepoState,
+    onBack: () -> Unit,
+    onOpenQqBotSettings: () -> Unit,
+) {
     val context = LocalContext.current
+    val qqBotRuntimeState by QqBotRuntime.state.collectAsState()
+    val qqBotEnabled = remember(qqBotRuntimeState) { QqBotSettingsStore(context).load().enabled }
     val current = state.settings
     var authorName by remember(current) { mutableStateOf(current.authorName) }
     var authorEmail by remember(current) { mutableStateOf(current.authorEmail) }
@@ -228,6 +239,37 @@ fun SettingsScreen(state: EmoRepoState, onBack: () -> Unit) {
                     onStaticToGifChange = state::updateStaticToGifSettings,
                     onFloatingBallLabelChange = state::updateFloatingBallLabel,
                 )
+            }
+        }
+        item {
+            SettingsCard("QQ 官方机器人收录") {
+                val statusLabel = when {
+                    !qqBotEnabled -> "已关闭"
+                    qqBotRuntimeState.phase == QqBotRuntimePhase.RUNNING -> buildString {
+                        append("运行中")
+                        qqBotRuntimeState.botUsername?.let { append("（$it）") }
+                        append(
+                            if (qqBotRuntimeState.activeHost == QqBotKeepAliveMode.FOREGROUND_SERVICE) {
+                                " · 前台服务"
+                            } else {
+                                " · 随无障碍"
+                            },
+                        )
+                    }
+                    qqBotRuntimeState.phase == QqBotRuntimePhase.WAITING_ACCESSIBILITY -> "等待无障碍服务"
+                    qqBotRuntimeState.phase == QqBotRuntimePhase.CONNECTING -> "正在连接"
+                    qqBotRuntimeState.phase == QqBotRuntimePhase.ERROR ->
+                        qqBotRuntimeState.lastError ?: "连接异常"
+                    else -> "已开启"
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(statusLabel, style = MaterialTheme.typography.bodyMedium)
+                    OutlinedButton(onClick = onOpenQqBotSettings) { Text("配置") }
+                }
             }
         }
         item {

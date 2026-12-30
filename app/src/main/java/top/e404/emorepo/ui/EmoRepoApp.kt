@@ -30,6 +30,9 @@ data class PackRoute(val packName: String)
 @Serializable
 data object SettingsRoute
 
+@Serializable
+data object QqBotSettingsRoute
+
 @Composable
 fun EmoRepoApp() {
     val state = rememberEmoRepoState()
@@ -70,7 +73,17 @@ fun EmoRepoApp() {
                     )
                 }
                 composable<SettingsRoute> {
-                    SettingsScreen(state, onBack = { navController.popBackStack() })
+                    SettingsScreen(
+                        state = state,
+                        onBack = { navController.popBackStack() },
+                        onOpenQqBotSettings = { navController.navigate(QqBotSettingsRoute) },
+                    )
+                }
+                composable<QqBotSettingsRoute> {
+                    QqBotSettingsScreen(
+                        state = state,
+                        onBack = { navController.popBackStack() },
+                    )
                 }
             }
 

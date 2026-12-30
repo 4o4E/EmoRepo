@@ -6,6 +6,8 @@ import top.e404.emorepo.config.AppSettings
 data class GitSyncResult(
     val committed: Boolean,
     val warnings: List<String>,
+    val pushed: Boolean = false,
+    val headShortHash: String? = null,
 )
 
 data class GitMaintenanceResult(

@@ -51,6 +51,7 @@ flowchart LR
 - `ipc`：向 QQ 进程提供受控读写、导入和模式配置。
 - `panel`：QQ LSPosed 与 App 无障碍悬浮窗共享的表情面板核心（只依赖抽象数据源与发送端口）。
 - `overlay`：无障碍服务、悬浮球、快捷磁贴、QQ/微信发送引擎与静图转 GIF 缓存。
+- `qqbot`：默认关闭的内置 QQ 官方机器人私聊收录模块（OkHttp OpenAPI v2 + WebSocket、一次性内存配对码、双保活宿主与独立防抖同步编排）。
 - `experiment`：独立 LSPosed 入口和 QQ 版本动态符号适配。
 - `diagnostics`：脱敏本地轮转日志、诊断 ZIP 导出与全链路远端遥测上报。
 - `ui`：Compose Material 3 管理界面与设置。

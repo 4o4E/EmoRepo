@@ -130,19 +130,28 @@ class JGitRepositoryService(
                 }
 
                 // push 只上传已经提交的对象；期间新增的工作树修改由下一次同步处理。
+                var pushed = false
                 traced(observer, GitSyncStage.PUSH) {
                     val push = git.push().setRemote(DEFAULT_REMOTE)
                     provider?.let(push::setCredentialsProvider)
-                    val rejected = push.call()
-                        .flatMap { it.remoteUpdates }
-                        .filterNot { it.status in SUCCESSFUL_PUSH_STATUSES }
+                    val updates = push.call().flatMap { it.remoteUpdates }
+                    val rejected = updates.filterNot { it.status in SUCCESSFUL_PUSH_STATUSES }
                     if (rejected.isNotEmpty()) {
                         throw ProtocolException(
                             "push 失败: " + rejected.joinToString { "${it.remoteName}=${it.status}" },
                         )
                     }
+                    pushed = updates.any { it.status == RemoteRefUpdate.Status.OK }
                 }
-                GitSyncResult(committed = committed, warnings = warnings)
+                val headShortHash = runCatching {
+                    repository.resolve(Constants.HEAD)?.abbreviate(7)?.name()
+                }.getOrNull()
+                GitSyncResult(
+                    committed = committed,
+                    warnings = warnings,
+                    pushed = pushed,
+                    headShortHash = headShortHash,
+                )
             }
         }
     }

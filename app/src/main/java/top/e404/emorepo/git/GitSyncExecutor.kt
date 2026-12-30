@@ -25,10 +25,15 @@ class GitSyncExecutor(context: Context) {
     private val gitService: GitRepositoryService = JGitRepositoryService()
     private val repositoryDirectory = File(applicationContext.filesDir, "repository")
 
-    fun run(attempt: Int = 0): GitSyncResult {
+    fun run(attempt: Int = 0, commitMessageOverride: String? = null): GitSyncResult {
         val runId = UUID.randomUUID().toString()
         val started = System.nanoTime()
-        val settings = settingsStore.load()
+        val loadedSettings = settingsStore.load()
+        val settings = commitMessageOverride
+            ?.trim()
+            ?.takeIf(String::isNotEmpty)
+            ?.let { loadedSettings.copy(commitMessage = it) }
+            ?: loadedSettings
         require(settings.setupComplete && File(repositoryDirectory, ".git").isDirectory) {
             "仓库尚未完成配置"
         }

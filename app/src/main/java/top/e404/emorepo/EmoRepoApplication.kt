@@ -16,6 +16,8 @@ import top.e404.emorepo.diagnostics.DiagnosticLogger
 import top.e404.emorepo.diagnostics.TelemetryReporter
 import top.e404.emorepo.git.GitSyncScheduler
 import top.e404.emorepo.overlay.MediaStoreStager
+import top.e404.emorepo.qqbot.QqBotRuntime
+import top.e404.emorepo.qqbot.QqBotSettingsStore
 
 class EmoRepoApplication : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
@@ -38,6 +40,9 @@ class EmoRepoApplication : Application(), SingletonImageLoader.Factory {
         )
         GitSyncScheduler.updatePeriodic(this, SettingsStore(this).load())
         MediaStoreStager.cleanupStaleAsync(this)
+        if (QqBotSettingsStore(this).load().enabled) {
+            QqBotRuntime.onAppProcessStarted(this)
+        }
     }
 
     override fun newImageLoader(context: Context): ImageLoader = ImageLoader.Builder(context)
