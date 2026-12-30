@@ -444,7 +444,6 @@ class EmoRepoContentProvider : ContentProvider() {
         arrayOf(
             EmoRepoIpcContract.COLUMN_PANEL_COLUMNS,
             EmoRepoIpcContract.COLUMN_QQ_INTEGRATION_MODE,
-            EmoRepoIpcContract.COLUMN_PANEL_PACK_SCRUB_ENABLED,
             EmoRepoIpcContract.COLUMN_PANEL_SCRUB_WIDTH_PERCENT,
         ),
         1,
@@ -454,7 +453,6 @@ class EmoRepoContentProvider : ContentProvider() {
             arrayOf<Any>(
                 settings.qqPanelColumns,
                 settings.qqIntegrationMode.name,
-                if (settings.qqPanelPackScrubEnabled) 1 else 0,
                 settings.qqPanelScrubWidthPercent,
             ),
         )

@@ -13,6 +13,8 @@ EmoRepo 仅维护 `dev` 与 `release` 两个构建渠道，统一应用 ID `top.
 ### 构建基线与 Secrets
 
 - 固定 `compileSdk=36`、`targetSdk=36`、`minSdk=24`、Compose BOM `2026.06.01`、AndroidX Core `1.17.0`。
+- **APK 产物命名**：Gradle 模块归档名固定为 `EmoRepo`，本地构建直接产出 `EmoRepo-<abi>-<buildType>.apk`；CI 通过 `.github/scripts/collect-apks.sh` 整理为 `EmoRepo-<versionName>-<abi>.apk`。
+- **Release R8 裁剪**：正式构建开启 `isMinifyEnabled = true` 与 `isShrinkResources = true`（配置 `-dontobfuscate` 保留类名与行号以便遥测与诊断日志排查，显式保留 LSPosed 入口、独立 DexKit 扫描器、ByteBuddy 与 `com.android.dx` 动态代理编译链、Coil 3 `ViewTarget`/GIF 解码器、JGit 文本束与传输、Gson/Kotlinx Serialization 模型与 WorkManager Worker），将 APK 体积从约 27 MB 裁剪至约 14 MB。
 - **必需签名 Secrets**：`RELEASE_KEYSTORE_BASE64`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD`（本地可使用被 `.gitignore` 忽略的 `local-signing.properties`）；缺失或证书指纹不匹配在 Gradle 配置期直接失败。
 - **可选遥测 Secrets**：`TELEMETRY_ENDPOINT`、`TELEMETRY_INGEST_KEY`（本地对应 `local-telemetry.properties`），未配置时静默停用上报，不影响第三方源码构建。
 

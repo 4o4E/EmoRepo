@@ -535,7 +535,7 @@ internal object QqPreviewImportHook {
     private const val NEW_BIND_ATTEMPTS = 10
     private const val LEGACY_ACTION_ID = 0x0E405
     private const val OBJECT_SEARCH_DEPTH = 3
-    private const val MENU_TITLE = "添加到 EmoRepo"
+    private const val MENU_TITLE = "表情仓"
 
     private val LEGACY_PANEL_IMPLEMENTATIONS = listOf(
         "com.tencent.mobileqq.widget.share.ShareActionSheetV2",

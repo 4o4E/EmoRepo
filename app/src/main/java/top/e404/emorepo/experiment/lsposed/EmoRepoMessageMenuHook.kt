@@ -746,7 +746,7 @@ internal object EmoRepoMessageMenuHook {
     private const val AIO_MESSAGE_CLASS = "com.tencent.mobileqq.aio.msg.AIOMsgItem"
     private const val BASE_CONTENT_COMPONENT_CLASS =
         "com.tencent.mobileqq.aio.msglist.holder.component.BaseContentComponent"
-    private const val MENU_TITLE = "添加到 EmoRepo"
+    private const val MENU_TITLE = "表情仓"
     private const val MENU_ID = 0x0E404
     private const val FIELD_TITLE = "emorepoTitle"
     private const val FIELD_ICON = "emorepoIcon"

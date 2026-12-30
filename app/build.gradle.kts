@@ -9,6 +9,10 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+base {
+    archivesName.set("EmoRepo")
+}
+
 val versionProperties = Properties().apply {
     rootProject.file("version.properties").inputStream().use { input -> load(input) }
 }
@@ -131,6 +135,12 @@ android {
         }
         getByName("release") {
             isDebuggable = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             signingConfig = signingConfigs.getByName("production")
         }
     }

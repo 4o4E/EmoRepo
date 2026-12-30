@@ -31,10 +31,10 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.core.view.setPadding
 import androidx.recyclerview.widget.GridLayoutManager
-import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import coil3.Image
 import coil3.ImageLoader
+import coil3.asDrawable
 import coil3.gif.AnimatedImageDecoder
 import coil3.gif.GifDecoder
 import coil3.memory.MemoryCache
@@ -53,7 +53,7 @@ import top.e404.emorepo.ipc.EmoRepoIpcContract
 
 /**
  * QQ LSPosed 面板与 App 无障碍悬浮窗共享的表情面板核心控制器。
- * 保持 72%/92% 底部抽屉、单一纵向连续滚动、底部横向包栏居中跟随、长按浮层大图预览、
+ * 保持 72%/92% 底部抽屉、单一纵向连续滚动、底部居中悬浮波浪快选胶囊、长按浮层大图预览、
  * 无损首帧缓存与 GIF 原尺寸播放一致体验。
  */
 class SharedEmoticonPanelController(
@@ -71,7 +71,6 @@ class SharedEmoticonPanelController(
     private val surfaceColor = if (dark) Color.rgb(22, 25, 32) else Color.rgb(244, 246, 250)
     private val tileSurfaceColor = if (dark) Color.rgb(35, 40, 52) else Color.WHITE
     private val tileBorderColor = if (dark) Color.argb(26, 255, 255, 255) else Color.argb(20, 24, 28, 36)
-    private val dockSurfaceColor = if (dark) Color.rgb(28, 32, 41) else Color.WHITE
     private val countChipColor = if (dark) Color.rgb(38, 44, 56) else Color.rgb(232, 236, 244)
     private val selectedColor = if (dark) Color.rgb(42, 74, 122) else Color.rgb(214, 231, 255)
 
@@ -87,7 +86,6 @@ class SharedEmoticonPanelController(
         ::expandDrawer,
         ::finishDrawerDrag,
     ).apply { preserveMediaColors() }
-    private val packTabs = RecyclerView(hostContext)
     private val topSettingsButton = ImageView(hostContext)
     private val contentList = RecyclerView(hostContext)
     private val globalStatus = TextView(hostContext)
@@ -113,8 +111,6 @@ class SharedEmoticonPanelController(
     private var packs: List<SharedPanelPack> = emptyList()
     private var panelColumns = DEFAULT_PANEL_COLUMNS
     private var panelScrubWidthPercent = DEFAULT_SCRUB_WIDTH_PERCENT
-    private var packScrubEnabled = false
-    private var tabAdapter: PackTabAdapter? = null
     private var contentAdapter: PanelContentAdapter? = null
     private var contentLayoutManager: GridLayoutManager? = null
     private var collapsedExpanded = false
@@ -127,7 +123,7 @@ class SharedEmoticonPanelController(
     private var previewEndedAt = 0L
     private val previewPreloadTasks = mutableListOf<Future<*>>()
     private var autoExpandPending = false
-    private var packTabsTouchActive = false
+    private var scrubBarTouchActive = false
     private var scrubCandidate = false
     private var packScrubActive = false
     private var scrubDownX = 0f
@@ -158,9 +154,8 @@ class SharedEmoticonPanelController(
     /**
      * 面板根容器统一触摸分发：
      * 1. 长按大图预览中优先处理预览拖动；
-     * 2. 开启居中悬浮快选模式时，落点在悬浮胶囊内立即截停上方惯性滚动并由胶囊独占点击/波浪拖动，
-     *    绝不穿透到底层表情列表误触发送；
-     * 3. 传统底栏模式下，落点在 packTabs 时同样优先截停上方惯性滚动。
+     * 2. 落点在底部悬浮胶囊内立即截停上方惯性滚动并由胶囊独占点击/波浪拖动，
+     *    绝不穿透到底层表情列表误触发送。
      */
     private fun dispatchPanelTouch(event: MotionEvent): Boolean {
         if (touchPreviewActive) {
@@ -171,69 +166,52 @@ class SharedEmoticonPanelController(
             handlePackScrubMotion(event)
             return true
         }
-        if (packScrubEnabled && packs.isNotEmpty()) {
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    if (packScrubOverlay.isPointInInteractionArea(event.rawX, event.rawY)) {
-                        contentList.stopScroll()
-                        packTabsTouchActive = true
-                        scrubCandidate = true
-                        scrubDownX = event.rawX
-                        scrubDownY = event.rawY
-                        scheduleLongPressScrub(event.rawX)
-                        return true
-                    }
-                }
-
-                MotionEvent.ACTION_MOVE -> {
-                    if (scrubCandidate) {
-                        val dx = kotlin.math.abs(event.rawX - scrubDownX)
-                        val dy = kotlin.math.abs(event.rawY - scrubDownY)
-                        if (dx >= touchSlop * SCRUB_START_SLOP_RATIO && dx >= dy * SCRUB_HORIZONTAL_BIAS) {
-                            beginPackScrub(event.rawX)
-                            return true
-                        }
-                        if (dy >= touchSlop * 2.5f && dy > dx * 2f) {
-                            cancelLongPressScrub()
-                            scrubCandidate = false
-                            packTabsTouchActive = false
-                        }
-                        return true
-                    }
-                }
-
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (scrubCandidate) {
-                        val isTap = event.actionMasked == MotionEvent.ACTION_UP
-                        cancelLongPressScrub()
-                        scrubCandidate = false
-                        packTabsTouchActive = false
-                        if (isTap) {
-                            packScrubOverlay.hitTestPack(event.rawX)?.let { hitIndex ->
-                                selectPack(hitIndex, centerTab = false)
-                            }
-                        }
-                        return true
-                    }
-                    packTabsTouchActive = false
-                }
-            }
-            return false
-        }
+        if (packs.isEmpty()) return false
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                val insideTabs = packTabs.visibility == View.VISIBLE &&
-                    isPointInsideView(packTabs, event.rawX, event.rawY)
-                packTabsTouchActive = insideTabs
-                if (insideTabs) {
-                    // 优先响应底部表情包栏操作，立即终止上方网格未结束的惯性滚动。
+                if (packScrubOverlay.isPointInInteractionArea(event.rawX, event.rawY)) {
                     contentList.stopScroll()
+                    scrubBarTouchActive = true
+                    scrubCandidate = true
+                    scrubDownX = event.rawX
+                    scrubDownY = event.rawY
+                    scheduleLongPressScrub(event.rawX)
+                    return true
+                }
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                if (scrubCandidate) {
+                    val dx = kotlin.math.abs(event.rawX - scrubDownX)
+                    val dy = kotlin.math.abs(event.rawY - scrubDownY)
+                    if (dx >= touchSlop * SCRUB_START_SLOP_RATIO && dx >= dy * SCRUB_HORIZONTAL_BIAS) {
+                        beginPackScrub(event.rawX)
+                        return true
+                    }
+                    if (dy >= touchSlop * 2.5f && dy > dx * 2f) {
+                        cancelLongPressScrub()
+                        scrubCandidate = false
+                        scrubBarTouchActive = false
+                    }
+                    return true
                 }
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                packTabsTouchActive = false
+                if (scrubCandidate) {
+                    val isTap = event.actionMasked == MotionEvent.ACTION_UP
+                    cancelLongPressScrub()
+                    scrubCandidate = false
+                    scrubBarTouchActive = false
+                    if (isTap) {
+                        packScrubOverlay.hitTestPack(event.rawX)?.let { hitIndex ->
+                            selectPack(hitIndex)
+                        }
+                    }
+                    return true
+                }
+                scrubBarTouchActive = false
             }
         }
         return false
@@ -244,7 +222,6 @@ class SharedEmoticonPanelController(
         finishPackScrub()
         sheetHost.setBackgroundColor(Color.TRANSPARENT)
         drawerRoot.alpha = 0f
-        packTabs.alpha = 0f
         packScrubOverlay.view.alpha = 0f
         packScrubOverlay.setModeVisible(false)
         previewOverlay.visibility = View.GONE
@@ -256,7 +233,6 @@ class SharedEmoticonPanelController(
         packScrubOverlay.dispose()
         finishTouchPreview("面板关闭")
         stopPreviewPreload()
-        tabAdapter?.dispose()
         contentAdapter?.dispose()
     }
 
@@ -299,21 +275,15 @@ class SharedEmoticonPanelController(
             },
         )
 
-        packTabs.layoutManager = LinearLayoutManager(hostContext, RecyclerView.HORIZONTAL, false)
-        packTabs.itemAnimator = null
-        packTabs.overScrollMode = View.OVER_SCROLL_NEVER
-        packTabs.setPadding(dp(8), dp(5), dp(8), dp(5))
-        packTabs.clipToPadding = false
-        packTabs.background = GradientDrawable().apply {
-            setColor(dockSurfaceColor)
-            setStroke(1, tileBorderColor)
-        }
-        packTabs.elevation = dp(6).toFloat()
-
         val content = FrameLayout(hostContext)
         contentList.itemAnimator = null
         contentList.overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
-        contentList.setPadding(dp(CONTENT_SIDE_PADDING_DP), 0, dp(CONTENT_SIDE_PADDING_DP), dp(PACK_TAB_HEIGHT_DP + 6))
+        contentList.setPadding(
+            dp(CONTENT_SIDE_PADDING_DP),
+            0,
+            dp(CONTENT_SIDE_PADDING_DP),
+            dp(PackScrubOverlay.CONTENT_BOTTOM_CLEARANCE_DP),
+        )
         contentList.clipToPadding = false
         contentList.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
             val widthChanged = (right - left) != (oldRight - oldLeft) && (right - left) > 0
@@ -373,14 +343,6 @@ class SharedEmoticonPanelController(
             ),
         )
         drawerRoot.translationY = collapsedDrawerOffset()
-        sheetHost.addView(
-            packTabs,
-            FrameLayout.LayoutParams(
-                drawerWidth,
-                dp(PACK_TAB_HEIGHT_DP),
-                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
-            ),
-        )
         sheetHost.addView(
             packScrubOverlay.view,
             FrameLayout.LayoutParams(
@@ -466,7 +428,6 @@ class SharedEmoticonPanelController(
             MINIMUM_SCRUB_WIDTH_PERCENT,
             MAXIMUM_SCRUB_WIDTH_PERCENT,
         )
-        packScrubEnabled = snapshot.packScrubEnabled
         revision = snapshot.revision
         applyDrawerWidth()
         packScrubOverlay.setWidthPercent(panelScrubWidthPercent)
@@ -501,7 +462,7 @@ class SharedEmoticonPanelController(
 
     private fun applyDrawerWidth() {
         val targetWidth = resolvedDrawerWidthLayoutParam()
-        listOf(drawerRoot, packTabs, packScrubOverlay.view).forEach { target ->
+        listOf(drawerRoot, packScrubOverlay.view).forEach { target ->
             val lp = target.layoutParams as? FrameLayout.LayoutParams ?: return@forEach
             if (lp.width != targetWidth) {
                 lp.width = targetWidth
@@ -511,10 +472,8 @@ class SharedEmoticonPanelController(
     }
 
     private fun bindPacks() {
-        tabAdapter?.dispose()
         contentAdapter?.dispose()
         collapsedExpanded = false
-        tabAdapter = PackTabAdapter(packs).also { packTabs.adapter = it }
         val adapter = PanelContentAdapter(packs).also { contentAdapter = it }
         val layoutManager = GridLayoutManager(hostContext, panelColumns).apply {
             spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
@@ -527,32 +486,26 @@ class SharedEmoticonPanelController(
         contentList.adapter = adapter
         adapter.loadVisibleSections()
         val initial = visibleSharedPanelPackPositions(packs, collapsedExpanded).firstOrNull() ?: 0
-        applyPackBarMode()
+        applyPackBarVisibility()
         packScrubOverlay.setPacks(packs, initial)
         selectPack(initial)
         contentList.post { adapter.refreshTrailingSpace() }
     }
 
-    private fun applyPackBarMode() {
-        val floatingDockMode = packScrubEnabled && packs.isNotEmpty()
-        packTabs.visibility = if (floatingDockMode) View.GONE else View.VISIBLE
-        topSettingsButton.visibility = if (floatingDockMode) View.VISIBLE else View.GONE
-        packScrubOverlay.setModeVisible(floatingDockMode)
+    private fun applyPackBarVisibility() {
+        val visible = packs.isNotEmpty()
+        topSettingsButton.visibility = if (visible) View.VISIBLE else View.GONE
+        packScrubOverlay.setModeVisible(visible)
         updateContentListPadding()
     }
 
     /**
      * 同步列表底部净空：
      * - 顶部 padding 恒为 0，确保定位到目标表情包标题时顶部严丝合缝，不露上一套表情底部；
-     * - 底部 padding = 底栏/悬浮胶囊净空 + 抽屉收起态伸出屏幕外的高度，保证可视区高度与末尾留白精确匹配。
+     * - 底部 padding = 悬浮胶囊净空 + 抽屉收起态伸出屏幕外的高度，保证可视区高度与末尾留白精确匹配。
      */
     private fun updateContentListPadding() {
-        val floatingDockMode = packScrubEnabled && packs.isNotEmpty()
-        val baseBottom = if (floatingDockMode) {
-            dp(PackScrubOverlay.CONTENT_BOTTOM_CLEARANCE_DP)
-        } else {
-            dp(PACK_TAB_HEIGHT_DP + 2)
-        }
+        val baseBottom = dp(PackScrubOverlay.CONTENT_BOTTOM_CLEARANCE_DP)
         val hiddenBottom = if (drawerState == DrawerState.COLLAPSED) {
             collapsedDrawerOffset().toInt().coerceAtLeast(0)
         } else {
@@ -567,18 +520,18 @@ class SharedEmoticonPanelController(
         contentAdapter?.refreshTrailingSpace()
     }
 
-    private fun selectPack(position: Int, preload: Boolean = true, centerTab: Boolean = true) {
+    private fun selectPack(position: Int, preload: Boolean = true) {
         if (position !in packs.indices) return
         if (packs[position].collapsed && !collapsedExpanded) {
-            updateCollapsedExpanded(expanded = true, revealTab = false, preserveAnchor = false)
+            updateCollapsedExpanded(expanded = true, preserveAnchor = false)
         }
         val adapterPosition = contentAdapter?.headerPositionForPack(position) ?: return
-        activatePack(position, preload = preload, centerTab = centerTab)
+        activatePack(position, preload = preload)
         val layoutManager = contentLayoutManager ?: return
         layoutManager.scrollToPositionWithOffset(adapterPosition, 0)
     }
 
-    private fun activatePack(position: Int, preload: Boolean = true, centerTab: Boolean = true) {
+    private fun activatePack(position: Int, preload: Boolean = true) {
         if (position !in packs.indices) return
         if (activePackPosition != position) {
             activePackPosition = position
@@ -586,27 +539,12 @@ class SharedEmoticonPanelController(
                 startPreviewPreload(contentAdapter?.itemsForPack(position).orEmpty(), packs[position].displayName)
             }
         }
-        tabAdapter?.select(position)
-        if (packScrubEnabled) {
-            packScrubOverlay.selectIdlePack(position, animate = true)
-        } else if (centerTab) {
-            centerPackTab(position)
-        }
-    }
-
-    private fun centerPackTab(packPosition: Int) {
-        val tabPosition = tabAdapter?.tabPositionForPack(packPosition) ?: return
-        packTabs.post {
-            if (destroyed.get()) return@post
-            val layoutManager = packTabs.layoutManager as? LinearLayoutManager ?: return@post
-            val centeredOffset = ((packTabs.width - dp(PACK_TAB_WIDTH_DP)) / 2).coerceAtLeast(0)
-            layoutManager.scrollToPositionWithOffset(tabPosition, centeredOffset)
-        }
+        packScrubOverlay.selectIdlePack(position, animate = true)
     }
 
     private fun syncActivePackFromScroll() {
-        // 用户正在操作底部表情包栏（含拖动快选）时，禁止上方惯性回调抢占选中态与底栏位置。
-        if (packTabsTouchActive || packScrubActive) return
+        // 用户正在操作底部快选胶囊时，禁止上方惯性回调抢占选中态与胶囊位置。
+        if (scrubBarTouchActive || packScrubActive) return
         val first = contentLayoutManager?.findFirstVisibleItemPosition()
             ?.takeIf { it != RecyclerView.NO_POSITION } ?: return
         contentAdapter?.packPositionAt(first)?.let(::activatePack)
@@ -630,19 +568,17 @@ class SharedEmoticonPanelController(
                 autoExpandPending = false
                 if (destroyed.get() || collapsedExpanded) return@post
                 backend.log("纵向滚动到普通分组末尾，自动展开折叠表情包")
-                updateCollapsedExpanded(expanded = true, revealTab = false)
+                updateCollapsedExpanded(expanded = true)
             }
         }
     }
 
     private fun updateCollapsedExpanded(
         expanded: Boolean,
-        revealTab: Boolean,
         preserveAnchor: Boolean = true,
     ) {
         if (collapsedExpanded == expanded) return
         collapsedExpanded = expanded
-        tabAdapter?.refreshCollapsedEntries(revealTab)
         contentAdapter?.setCollapsedExpanded(expanded, preserveAnchor = preserveAnchor)
         if (!expanded && packs.getOrNull(activePackPosition)?.collapsed == true) stopPreviewPreload()
     }
@@ -671,10 +607,6 @@ class SharedEmoticonPanelController(
                 .translationY(drawerRoot.height.toFloat())
                 .setDuration(DRAWER_CLOSE_DURATION_MS)
                 .withEndAction(onRequestDismiss)
-                .start()
-            packTabs.animate()
-                .translationY(packTabs.height.toFloat())
-                .setDuration(DRAWER_CLOSE_DURATION_MS)
                 .start()
             packScrubOverlay.view.animate()
                 .translationY(packScrubOverlay.view.height.toFloat())
@@ -781,7 +713,6 @@ class SharedEmoticonPanelController(
         globalStatus.visibility = View.VISIBLE
         globalProgress.visibility = if (loading) View.VISIBLE else View.GONE
         contentList.visibility = View.GONE
-        packTabs.visibility = View.GONE
         topSettingsButton.visibility = View.GONE
         packScrubOverlay.setModeVisible(false)
     }
@@ -795,7 +726,7 @@ class SharedEmoticonPanelController(
         globalStatus.visibility = View.GONE
         globalProgress.visibility = View.GONE
         contentList.visibility = View.VISIBLE
-        applyPackBarMode()
+        applyPackBarVisibility()
     }
 
     private fun loadItemImage(
@@ -824,29 +755,6 @@ class SharedEmoticonPanelController(
 
     private fun itemMemoryCacheKey(item: SharedPanelItem, size: Int): String =
         "${backend.memoryCacheNamespace}:${item.id}:$size"
-
-    private fun loadPackCover(target: ImageView, pack: SharedPanelPack): Disposable? {
-        val source = backend.coverSource(pack) ?: return null
-        val data: Any = when (source) {
-            is PanelMediaSource.LocalFile -> source.file
-            is PanelMediaSource.ContentUri -> source.uri
-        }
-        return enqueueAnimated(
-            target,
-            ImageRequest.Builder(hostContext)
-                .data(data)
-                .apply {
-                    if (pack.coverAnimated) {
-                        size(Size.ORIGINAL)
-                    } else {
-                        size(dp(PACK_COVER_SIZE_DP), dp(PACK_COVER_SIZE_DP))
-                    }
-                }
-                .memoryCacheKey("${backend.memoryCacheNamespace}-cover:$revision:${pack.id}:${pack.coverItemId}")
-                .diskCachePolicy(CachePolicy.DISABLED)
-                .build(),
-        )
-    }
 
     /** 悬浮鱼眼快选专用小尺寸静态封面加载：固定缩略尺寸、不播动图，避免拖动期间解码掉帧。 */
     private fun loadStaticScrubCover(
@@ -893,171 +801,6 @@ class SharedEmoticonPanelController(
         val imageTarget = AlwaysAnimatingImageViewTarget(target)
         val disposable = imageLoader.enqueue(request.newBuilder().target(imageTarget).build())
         return AnimationDisposable(disposable, imageTarget)
-    }
-
-    private inner class PackTabAdapter(
-        private val items: List<SharedPanelPack>,
-    ) : RecyclerView.Adapter<PackTabHolder>() {
-        private var selectedPackPosition = RecyclerView.NO_POSITION
-        private val holders = mutableSetOf<PackTabHolder>()
-
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): PackTabHolder =
-            PackTabHolder(createPackTab()).also(holders::add)
-
-        override fun onBindViewHolder(holder: PackTabHolder, position: Int) {
-            when (val entry = entries()[position]) {
-                is SharedPanelTabEntry.Pack -> {
-                    val packPosition = entry.packPosition
-                    val pack = items[packPosition]
-                    holder.bind(pack, packPosition == selectedPackPosition) { selectPack(packPosition) }
-                }
-                SharedPanelTabEntry.Collapsed -> {
-                    holder.bindCollapsed(
-                        expanded = collapsedExpanded,
-                        selected = !collapsedExpanded && items.getOrNull(selectedPackPosition)?.collapsed == true,
-                        onClick = ::toggleCollapsedEntries,
-                    )
-                }
-                SharedPanelTabEntry.Settings -> holder.bindSettings { backend.onOpenSettings(onRequestDismiss) }
-            }
-        }
-
-        override fun getItemCount(): Int = entries().size
-
-        override fun onViewRecycled(holder: PackTabHolder) {
-            holder.dispose()
-        }
-
-        fun select(position: Int) {
-            if (position == selectedPackPosition) return
-            val previousTab = tabPositionForPack(selectedPackPosition)
-            selectedPackPosition = position
-            previousTab?.let(::notifyItemChanged)
-            tabPositionForPack(position)?.let(::notifyItemChanged)
-        }
-
-        fun tabPositionForPack(position: Int): Int? {
-            if (position == RecyclerView.NO_POSITION) return null
-            val entries = entries()
-            entries.indexOf(SharedPanelTabEntry.Pack(position)).takeIf { it >= 0 }?.let { return it }
-            return entries.indexOf(SharedPanelTabEntry.Collapsed)
-                .takeIf { it >= 0 && items.getOrNull(position)?.collapsed == true }
-        }
-
-        private fun toggleCollapsedEntries() {
-            updateCollapsedExpanded(!collapsedExpanded, revealTab = true)
-        }
-
-        fun refreshCollapsedEntries(revealTab: Boolean) {
-            notifyDataSetChanged()
-            if (!revealTab) return
-            val foldPosition = entries().indexOf(SharedPanelTabEntry.Collapsed).takeIf { it >= 0 } ?: return
-            val target = if (collapsedExpanded) foldPosition + 1 else foldPosition
-            mainHandler.post { packTabs.smoothScrollToPosition(target.coerceAtMost(itemCount - 1)) }
-        }
-
-        private fun entries(): List<SharedPanelTabEntry> = sharedPanelTabEntries(items, collapsedExpanded)
-
-        fun dispose() {
-            holders.forEach(PackTabHolder::dispose)
-            holders.clear()
-        }
-    }
-
-    private inner class PackTabHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
-        private val container = itemView as FrameLayout
-        private val coverFrame = container.getChildAt(0) as FrameLayout
-        private val cover = coverFrame.getChildAt(0) as ImageView
-        private val collapsedScrim = coverFrame.getChildAt(1)
-        private var disposable: Disposable? = null
-
-        fun bind(pack: SharedPanelPack, selected: Boolean, onClick: () -> Unit) {
-            disposable?.dispose()
-            cover.setImageDrawable(null)
-            cover.contentDescription = "${pack.displayName} 封面"
-            collapsedScrim.visibility = if (pack.collapsed) View.VISIBLE else View.GONE
-            container.background = roundedBackground(
-                if (selected) selectedColor else Color.TRANSPARENT,
-                dp(12).toFloat(),
-            )
-            container.setOnClickListener { onClick() }
-            disposable = loadPackCover(cover, pack)
-            if (disposable == null && pack.id == EmoRepoIpcContract.VIRTUAL_RECENT_PACK_ID) {
-                cover.setImageDrawable(RecentClockDrawable(if (selected) foregroundColor else secondaryColor))
-            }
-        }
-
-        fun bindSettings(onClick: () -> Unit) {
-            disposable?.dispose()
-            disposable = null
-            collapsedScrim.visibility = View.GONE
-            cover.setImageDrawable(SettingsGearDrawable(secondaryColor))
-            cover.contentDescription = "打开 EmoRepo 设置"
-            container.background = roundedBackground(Color.TRANSPARENT, dp(12).toFloat())
-            container.setOnClickListener { onClick() }
-        }
-
-        fun bindCollapsed(expanded: Boolean, selected: Boolean, onClick: () -> Unit) {
-            disposable?.dispose()
-            disposable = null
-            collapsedScrim.visibility = View.GONE
-            cover.setImageDrawable(ArchiveIconDrawable(if (selected || expanded) foregroundColor else secondaryColor))
-            cover.contentDescription = if (expanded) "收起折叠表情包" else "展开折叠表情包"
-            container.background = roundedBackground(
-                if (selected || expanded) selectedColor else Color.TRANSPARENT,
-                dp(12).toFloat(),
-            )
-            container.setOnClickListener { onClick() }
-        }
-
-        fun dispose() {
-            disposable?.dispose()
-            disposable = null
-            cover.setImageDrawable(null)
-        }
-    }
-
-    private fun createPackTab(): FrameLayout = FrameLayout(hostContext).apply {
-        layoutParams = RecyclerView.LayoutParams(dp(PACK_TAB_WIDTH_DP), dp(42)).apply {
-            marginEnd = dp(4)
-        }
-        val coverFrame = FrameLayout(hostContext).apply {
-            val radius = dp(8).toFloat()
-            outlineProvider = object : android.view.ViewOutlineProvider() {
-                override fun getOutline(view: View, outline: android.graphics.Outline) {
-                    outline.setRoundRect(0, 0, view.width, view.height, radius)
-                }
-            }
-            clipToOutline = true
-            addView(
-                ImageView(hostContext).apply {
-                    preserveImageColors()
-                    scaleType = ImageView.ScaleType.FIT_CENTER
-                    setBackgroundColor(Color.TRANSPARENT)
-                },
-                FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                ),
-            )
-            addView(
-                View(hostContext).apply {
-                    background = roundedBackground(
-                        PackScrubOverlay.COLLAPSED_COVER_SCRIM_COLOR,
-                        dp(8).toFloat(),
-                    )
-                    visibility = View.GONE
-                },
-                FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                ),
-            )
-        }
-        addView(
-            coverFrame,
-            FrameLayout.LayoutParams(dp(PACK_COVER_SIZE_DP), dp(PACK_COVER_SIZE_DP), Gravity.CENTER),
-        )
     }
 
     private inner class PanelContentAdapter(
@@ -1469,7 +1212,7 @@ class SharedEmoticonPanelController(
 
         // 拖动开始时若存在折叠包则一次性展开（无需恢复旧锚点，紧接着直接跳到目标包）。
         if (!collapsedExpanded && packs.any(SharedPanelPack::collapsed)) {
-            updateCollapsedExpanded(expanded = true, revealTab = false, preserveAnchor = false)
+            updateCollapsedExpanded(expanded = true, preserveAnchor = false)
         }
 
         val targetIndex = packScrubOverlay.beginScrub(rawX)
@@ -1516,7 +1259,7 @@ class SharedEmoticonPanelController(
         pendingScrubGridScroll = null
         packScrubActive = false
         scrubCandidate = false
-        packTabsTouchActive = false
+        scrubBarTouchActive = false
         scrubSelectedIndex = RecyclerView.NO_POSITION
         if (wasActive && finalIndex in packs.indices) {
             packScrubOverlay.endScrub(finalIndex)
@@ -1525,7 +1268,6 @@ class SharedEmoticonPanelController(
                 contentLayoutManager?.scrollToPositionWithOffset(headerPosition, 0)
             }
             activePackPosition = finalIndex
-            tabAdapter?.select(finalIndex)
             startPreviewPreload(
                 contentAdapter?.itemsForPack(finalIndex).orEmpty(),
                 packs[finalIndex].displayName,
@@ -1533,14 +1275,6 @@ class SharedEmoticonPanelController(
         } else if (wasActive) {
             packScrubOverlay.endScrub(activePackPosition.coerceAtLeast(0))
         }
-    }
-
-    private fun isPointInsideView(view: View, rawX: Float, rawY: Float): Boolean {
-        val location = IntArray(2)
-        view.getLocationOnScreen(location)
-        val left = location[0].toFloat()
-        val top = location[1].toFloat()
-        return rawX >= left && rawX <= left + view.width && rawY >= top && rawY <= top + view.height
     }
 
     private fun beginTouchPreview(position: Int, item: SharedPanelItem, anchor: View) {
@@ -1689,16 +1423,27 @@ class SharedEmoticonPanelController(
         private val imageView: ImageView,
     ) : ImageViewTarget(imageView) {
         override fun onSuccess(result: Image) {
-            super.onSuccess(result)
-            (imageView.drawable as? Animatable)?.start()
+            // 显式写入 Drawable 并启动动画，避免依赖 GenericViewTarget 父类链受 R8 优化影响。
+            val drawable = result.asDrawable(imageView.resources)
+            (imageView.drawable as? Animatable)?.stop()
+            imageView.setImageDrawable(drawable)
+            (drawable as? Animatable)?.start()
         }
 
         override fun onStart(placeholder: Image?) {
-            if (placeholder != null || imageView.drawable == null) super.onStart(placeholder)
+            if (placeholder != null) {
+                val drawable = placeholder.asDrawable(imageView.resources)
+                (imageView.drawable as? Animatable)?.stop()
+                imageView.setImageDrawable(drawable)
+            }
         }
 
         override fun onError(error: Image?) {
-            if (error != null || imageView.drawable == null) super.onError(error)
+            if (error != null) {
+                val drawable = error.asDrawable(imageView.resources)
+                (imageView.drawable as? Animatable)?.stop()
+                imageView.setImageDrawable(drawable)
+            }
         }
 
         fun stop() {
@@ -1874,39 +1619,6 @@ class SharedEmoticonPanelController(
         override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
 
-    private class ArchiveIconDrawable(color: Int) : Drawable() {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = color
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-        }
-
-        override fun draw(canvas: Canvas) {
-            val scale = minOf(bounds.width(), bounds.height()) / 24f
-            if (scale <= 0f) return
-            paint.strokeWidth = 2f * scale
-            val left = bounds.centerX() - 12f * scale
-            val top = bounds.centerY() - 12f * scale
-            canvas.drawRoundRect(left + 5f * scale, top + 8f * scale, left + 19f * scale, top + 20f * scale, 1f * scale, 1f * scale, paint)
-            canvas.drawRoundRect(left + 3f * scale, top + 4f * scale, left + 21f * scale, top + 8f * scale, 1f * scale, 1f * scale, paint)
-            canvas.drawLine(left + 9f * scale, top + 13f * scale, left + 15f * scale, top + 13f * scale, paint)
-        }
-
-        override fun setAlpha(alpha: Int) {
-            paint.alpha = alpha
-            invalidateSelf()
-        }
-
-        override fun setColorFilter(colorFilter: ColorFilter?) {
-            paint.colorFilter = colorFilter
-            invalidateSelf()
-        }
-
-        @Deprecated("Android Drawable 兼容接口")
-        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
-    }
-
     companion object {
         private val loaderLock = Any()
         private var sharedImageLoader: ImageLoader? = null
@@ -1949,9 +1661,6 @@ class SharedEmoticonPanelController(
         private const val EXPANDED_HEIGHT_RATIO = 0.92f
         private const val CONTENT_SIDE_PADDING_DP = 8
         private const val CELL_MARGIN_DP = 3
-        private const val PACK_TAB_WIDTH_DP = 46
-        private const val PACK_COVER_SIZE_DP = 32
-        private const val PACK_TAB_HEIGHT_DP = 54
         private const val SCRUB_OVERLAY_HEIGHT_DP = 220
         private const val SCRUB_COVER_DECODE_DP = 82
         private const val SCRUB_START_SLOP_RATIO = 0.55f

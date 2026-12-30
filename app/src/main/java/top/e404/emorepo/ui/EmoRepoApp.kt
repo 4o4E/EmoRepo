@@ -21,6 +21,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,6 +38,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import kotlinx.coroutines.delay
 import kotlinx.serialization.Serializable
 import top.e404.emorepo.protocol.index.EmoticonRecord
 
@@ -307,7 +309,19 @@ fun EmoRepoApp() {
                 if (state.busy) {
                     CircularProgressIndicator(Modifier.align(Alignment.Center))
                 }
-                state.message?.let { text ->
+                val activeMessage = state.message
+                LaunchedEffect(activeMessage) {
+                    if (activeMessage != null) {
+                        val duration = if (activeMessage.contains("失败") || activeMessage.contains("错误")) {
+                            ERROR_MESSAGE_AUTO_DISMISS_MILLIS
+                        } else {
+                            MESSAGE_AUTO_DISMISS_MILLIS
+                        }
+                        delay(duration)
+                        if (state.message == activeMessage) state.dismissMessage()
+                    }
+                }
+                activeMessage?.let { text ->
                     Card(
                         modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.inverseSurface),
@@ -346,3 +360,6 @@ private fun NavPageSurface(content: @Composable () -> Unit) {
         content = content,
     )
 }
+
+private const val MESSAGE_AUTO_DISMISS_MILLIS = 2_500L
+private const val ERROR_MESSAGE_AUTO_DISMISS_MILLIS = 4_000L

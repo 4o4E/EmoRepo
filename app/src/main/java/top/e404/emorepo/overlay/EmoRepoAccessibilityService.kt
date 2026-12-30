@@ -62,6 +62,9 @@ class EmoRepoAccessibilityService : AccessibilityService() {
     private var activePanelController: SharedEmoticonPanelController? = null
     private var activePanelView: View? = null
     private var currentForegroundPackage: String? = null
+    private var lastTargetWindowClassByPackage: MutableMap<String, String> = mutableMapOf()
+    private val windowClassById: MutableMap<Int, String> = mutableMapOf()
+    private var pendingChatCheck: Runnable? = null
     private var panelOpenedFromTile: Boolean = false
     private var cachedImePackages: Set<String> = emptySet()
     private var imeCheckedAtMs: Long = 0L
@@ -84,6 +87,7 @@ class EmoRepoAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        cancelPendingChatCheck()
         QqBotRuntime.onAccessibilityDisconnected()
         if (activeInstance === this) activeInstance = null
         dismissPanel(restoreBall = false)
@@ -94,6 +98,7 @@ class EmoRepoAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
+        cancelPendingChatCheck()
         dismissPanel(restoreBall = false)
         if (::floatingBall.isInitialized) floatingBall.hide()
         if (::statusBanner.isInitialized) statusBanner.hide()
@@ -101,18 +106,44 @@ class EmoRepoAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val e = event ?: return
-        if (e.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = e.packageName?.toString() ?: return
 
+        if (e.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+            if (pkg == WECHAT_PACKAGE_NAME || pkg == QQ_PACKAGE_NAME) {
+                if (activePanelController == null && !sendingInProgress.get()) {
+                    scheduleChatScreenRecheck(pkg)
+                }
+            }
+            return
+        }
+        if (e.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+
+        val className = e.className?.toString().orEmpty()
         if (pkg == WECHAT_PACKAGE_NAME) {
-            weChatGifSender.onWeChatWindowEvent(e.windowId, e.className?.toString().orEmpty())
+            weChatGifSender.onWeChatWindowEvent(e.windowId, className)
+        }
+        if ((pkg == WECHAT_PACKAGE_NAME || pkg == QQ_PACKAGE_NAME) && className.isNotBlank()) {
+            lastTargetWindowClassByPackage[pkg] = className
+            val winId = e.windowId
+            if (winId >= 0) {
+                val isAppComponentClass = className.startsWith("com.tencent.") ||
+                    ChatScreenDetector.isKnownNonChatActivity(className) ||
+                    ChatScreenDetector.isKnownWeChatChatActivity(className)
+                if (isAppComponentClass || winId !in windowClassById) {
+                    windowClassById[winId] = className
+                }
+                if (windowClassById.size > MAX_TRACKED_WINDOWS) {
+                    val activeIds = windows?.mapTo(HashSet()) { it.id }.orEmpty()
+                    windowClassById.keys.retainAll(activeIds)
+                }
+            }
         }
 
         // 忽略系统栏、系统过渡/拖放浮层、输入法窗口以及本应用浮层自身回流事件；切换到本应用 Activity 时主动收起浮层。
         if (pkg == SYSTEM_UI_PACKAGE || pkg == ANDROID_SYSTEM_PACKAGE || isInputMethodPackage(pkg)) return
         if (pkg == packageName) {
-            val cls = e.className?.toString().orEmpty()
-            if (cls.startsWith("$packageName.")) {
+            if (className.startsWith("$packageName.")) {
+                cancelPendingChatCheck()
                 currentForegroundPackage = pkg
                 dismissPanel(restoreBall = false)
                 floatingBall.hide()
@@ -134,6 +165,35 @@ class EmoRepoAccessibilityService : AccessibilityService() {
             dismissPanel(restoreBall = false)
         }
         updateFloatingBallVisibility(effectivePkg)
+        if (effectivePkg == WECHAT_PACKAGE_NAME || effectivePkg == QQ_PACKAGE_NAME) {
+            // Fragment/双栏内容常在窗口状态事件后数帧才完成渲染，补一次轻量延迟复核。
+            scheduleChatScreenRecheck(effectivePkg)
+        } else {
+            cancelPendingChatCheck()
+        }
+    }
+
+    private fun scheduleChatScreenRecheck(targetPackage: String) {
+        cancelPendingChatCheck()
+        val task = Runnable {
+            pendingChatCheck = null
+            if (activePanelController != null || sendingInProgress.get()) return@Runnable
+            val top = resolveForegroundTargetPackage()
+            if (top == targetPackage) {
+                currentForegroundPackage = top
+                updateFloatingBallVisibility(top)
+            } else {
+                currentForegroundPackage = top
+                updateFloatingBallVisibility(top)
+            }
+        }
+        pendingChatCheck = task
+        mainHandler.postDelayed(task, CHAT_SCREEN_RECHECK_DEBOUNCE_MILLIS)
+    }
+
+    private fun cancelPendingChatCheck() {
+        pendingChatCheck?.let(mainHandler::removeCallbacks)
+        pendingChatCheck = null
     }
 
     fun syncOverlayForCurrentForeground() {
@@ -454,8 +514,19 @@ class EmoRepoAccessibilityService : AccessibilityService() {
         }
         val settings = settingsStore.load()
         val trigger = foregroundPackage?.let(settings::overlayTriggerForPackage)
-        if (trigger == OverlayTriggerMode.FLOATING_BALL) {
-            floatingBall.show(settings.floatingBallLabel)
+        if (foregroundPackage != null && trigger == OverlayTriggerMode.FLOATING_BALL) {
+            val inChat = ChatScreenDetector.isInChatScreen(
+                windows = windows,
+                targetPackage = foregroundPackage,
+                windowClassById = windowClassById,
+                lastWindowClassName = lastTargetWindowClassByPackage[foregroundPackage],
+                displayWidthPx = resources.displayMetrics.widthPixels,
+            )
+            if (inChat) {
+                floatingBall.show(settings.floatingBallLabel)
+            } else {
+                floatingBall.hide()
+            }
         } else {
             floatingBall.hide()
         }
@@ -498,6 +569,8 @@ class EmoRepoAccessibilityService : AccessibilityService() {
         private const val IME_CACHE_MILLIS = 5_000L
         private const val SHADE_COLLAPSE_DELAY_MILLIS = 180L
         private const val POST_SEND_BALL_RECHECK_MILLIS = 200L
+        private const val CHAT_SCREEN_RECHECK_DEBOUNCE_MILLIS = 120L
+        private const val MAX_TRACKED_WINDOWS = 32
 
         @Volatile
         private var activeInstance: EmoRepoAccessibilityService? = null

@@ -305,29 +305,14 @@ fun SettingsScreen(
                     },
                 )
                 SettingsGroupDivider()
-                SettingsSwitchRow(
-                    icon = SettingsIcons.Scrub,
-                    title = "底栏拖动快选表情包",
-                    tooltip = "开启后移除原底部横滑栏，改为底部居中悬浮视差波浪预览条（设置按钮移至面板右上角）；轻点直接切换，按住拖动随距离连续波浪放大并带振动反馈。",
-                    checked = current.qqPanelPackScrubEnabled,
-                    onCheckedChange = { checked ->
-                        state.updatePanelSettings(packScrubEnabled = checked)
-                    },
-                )
-                SettingsGroupDivider()
                 SettingsSliderRow(
                     icon = SettingsIcons.Tune,
-                    title = "底栏快选滑动条宽度",
-                    subtitle = if (current.qqPanelPackScrubEnabled) {
-                        "调节底部快选胶囊占表情面板宽度的比例"
-                    } else {
-                        "开启「底栏拖动快选表情包」后生效"
-                    },
+                    title = "底栏滑动条宽度",
+                    subtitle = "调节底部快选胶囊占表情面板宽度的比例",
                     value = current.qqPanelScrubWidthPercent,
                     valueRange = MINIMUM_QQ_PANEL_SCRUB_WIDTH_PERCENT..MAXIMUM_QQ_PANEL_SCRUB_WIDTH_PERCENT,
                     step = QQ_PANEL_SCRUB_WIDTH_STEP_PERCENT,
                     valueLabel = { pct -> "$pct%" },
-                    enabled = current.qqPanelPackScrubEnabled,
                     onValueChange = { pct ->
                         state.updatePanelSettings(scrubWidthPercent = pct)
                     },

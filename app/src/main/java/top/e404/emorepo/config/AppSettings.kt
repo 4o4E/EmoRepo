@@ -39,7 +39,6 @@ data class AppSettings(
     val packListColumns: Int = DEFAULT_PACK_LIST_COLUMNS,
     val qqPanelColumns: Int = DEFAULT_QQ_PANEL_COLUMNS,
     val qqPanelScrubWidthPercent: Int = DEFAULT_QQ_PANEL_SCRUB_WIDTH_PERCENT,
-    val qqPanelPackScrubEnabled: Boolean = false,
     val qqIntegrationMode: QqIntegrationMode = QqIntegrationMode.LSPOSED,
     val wechatIntegrationMode: WechatIntegrationMode = WechatIntegrationMode.DISABLED,
     val qqOverlayTriggerMode: OverlayTriggerMode = OverlayTriggerMode.FLOATING_BALL,

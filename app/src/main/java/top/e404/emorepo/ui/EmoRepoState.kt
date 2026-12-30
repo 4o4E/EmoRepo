@@ -368,20 +368,17 @@ class EmoRepoState(
         }
     }
 
-    /** 表情面板列数、底栏拖动快选及快选滑动条宽度属于本地展示配置，修改后立即静默保存生效。 */
+    /** 表情面板列数及底栏滑动条宽度属于本地展示配置，修改后立即静默保存生效。 */
     fun updatePanelSettings(
         columns: Int = settings.qqPanelColumns,
-        packScrubEnabled: Boolean = settings.qqPanelPackScrubEnabled,
         scrubWidthPercent: Int = settings.qqPanelScrubWidthPercent,
     ) {
         if (
             settings.qqPanelColumns == columns &&
-            settings.qqPanelPackScrubEnabled == packScrubEnabled &&
             settings.qqPanelScrubWidthPercent == scrubWidthPercent
         ) return
         val updated = settings.copy(
             qqPanelColumns = columns,
-            qqPanelPackScrubEnabled = packScrubEnabled,
             qqPanelScrubWidthPercent = scrubWidthPercent,
         ).validated()
         settings = updated
@@ -393,7 +390,6 @@ class EmoRepoState(
                 fields = mapOf(
                     "columns" to columns,
                     "scrubWidthPercent" to scrubWidthPercent,
-                    "packScrubEnabled" to packScrubEnabled,
                 ),
             )
         }
@@ -887,10 +883,17 @@ class EmoRepoState(
         onSuccess: () -> Unit = {},
         onComplete: () -> Unit = {},
     ) {
+        if (originalMd5Order == finalMd5Order && moves.isEmpty()) {
+            onSuccess()
+            onComplete()
+            return
+        }
+        val movedCount = moves.values.sumOf { it.size }
+        val deletedCount = (originalMd5Order.size - finalMd5Order.size - movedCount).coerceAtLeast(0)
         manage(
             operationName = "apply_pack_edit",
             operation = {
-                val edited = applyPackEdit(
+                applyPackEdit(
                     packName = packName,
                     originalMd5Order = originalMd5Order,
                     finalMd5Order = finalMd5Order,
@@ -898,7 +901,12 @@ class EmoRepoState(
                     recentDeviceId = settings.deviceId,
                     recentMaximumRecords = settings.recentMaximumRecords,
                 )
-                "已保存 ${edited.records.size} 张表情"
+                when {
+                    movedCount > 0 && deletedCount > 0 -> "已移动 $movedCount 张、删除 $deletedCount 张表情"
+                    movedCount > 0 -> "已移动 $movedCount 张表情"
+                    deletedCount > 0 -> "已删除 $deletedCount 张表情"
+                    else -> "已保存排序修改"
+                }
             },
             onSuccess = onSuccess,
             onComplete = onComplete,

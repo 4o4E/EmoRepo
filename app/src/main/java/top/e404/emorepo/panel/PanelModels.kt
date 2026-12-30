@@ -30,7 +30,6 @@ data class SharedPanelSnapshot(
     val columns: Int,
     val revision: Long,
     val packs: List<SharedPanelPack>,
-    val packScrubEnabled: Boolean = false,
     val scrubWidthPercent: Int = 80,
 )
 
@@ -195,28 +194,6 @@ fun shouldAutoExpandSharedCollapsed(
     verticalDelta > 0 &&
     lastContentPosition >= 0 &&
     lastVisiblePosition >= lastContentPosition
-
-sealed interface SharedPanelTabEntry {
-    data class Pack(val packPosition: Int) : SharedPanelTabEntry
-    data object Collapsed : SharedPanelTabEntry
-    data object Settings : SharedPanelTabEntry
-}
-
-fun sharedPanelTabEntries(
-    items: List<SharedPanelPack>,
-    collapsedExpanded: Boolean,
-): List<SharedPanelTabEntry> {
-    val normal = items.indices.filter { !items[it].collapsed }.map(SharedPanelTabEntry::Pack)
-    val collapsed = items.indices.filter { items[it].collapsed }.map(SharedPanelTabEntry::Pack)
-    return buildList {
-        addAll(normal)
-        if (collapsed.isNotEmpty()) {
-            add(SharedPanelTabEntry.Collapsed)
-            if (collapsedExpanded) addAll(collapsed)
-        }
-        add(SharedPanelTabEntry.Settings)
-    }
-}
 
 private val SHARED_VIRTUAL_PACK_IDS = setOf(
     EmoRepoIpcContract.VIRTUAL_RECENT_PACK_ID,

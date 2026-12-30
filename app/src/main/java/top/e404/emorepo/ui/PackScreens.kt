@@ -781,7 +781,7 @@ private fun PackActionRow(
 }
 
 @Composable
-private fun PackCover(
+internal fun PackCover(
     pack: EmoticonPack,
     repository: EmoticonRepository,
     modifier: Modifier,
@@ -831,7 +831,7 @@ private fun UnconfiguredRepositoryCard() {
 }
 
 @Composable
-private fun PackNameDialog(
+internal fun PackNameDialog(
     title: String,
     initialName: String = "",
     confirmLabel: String,

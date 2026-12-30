@@ -20,6 +20,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import coil3.Image
 import coil3.ImageLoader
+import coil3.asDrawable
 import coil3.gif.AnimatedImageDecoder
 import coil3.gif.GifDecoder
 import coil3.request.CachePolicy
@@ -380,16 +381,26 @@ internal class EmoRepoImportDialog private constructor(
 
     private class AnimatingTarget(private val imageView: ImageView) : ImageViewTarget(imageView) {
         override fun onStart(placeholder: Image?) {
-            if (placeholder != null || imageView.drawable == null) super.onStart(placeholder)
+            if (placeholder != null) {
+                val drawable = placeholder.asDrawable(imageView.resources)
+                (imageView.drawable as? Animatable)?.stop()
+                imageView.setImageDrawable(drawable)
+            }
         }
 
         override fun onSuccess(result: Image) {
-            super.onSuccess(result)
-            (imageView.drawable as? Animatable)?.start()
+            val drawable = result.asDrawable(imageView.resources)
+            (imageView.drawable as? Animatable)?.stop()
+            imageView.setImageDrawable(drawable)
+            (drawable as? Animatable)?.start()
         }
 
         override fun onError(error: Image?) {
-            if (error != null || imageView.drawable == null) super.onError(error)
+            if (error != null) {
+                val drawable = error.asDrawable(imageView.resources)
+                (imageView.drawable as? Animatable)?.stop()
+                imageView.setImageDrawable(drawable)
+            }
         }
 
         fun stop() {

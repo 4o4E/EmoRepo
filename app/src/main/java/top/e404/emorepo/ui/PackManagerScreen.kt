@@ -19,8 +19,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -91,6 +93,7 @@ fun PackManagerScreen(
     var selectedNames by remember(packName) { mutableStateOf(emptyList<String>()) }
     var deleteDialog by remember(packName) { mutableStateOf(false) }
     var choosingTarget by remember(packName) { mutableStateOf(false) }
+    var creatingTargetPack by remember(packName) { mutableStateOf(false) }
     var pendingImport by remember { mutableStateOf<PendingImport?>(null) }
     val itemRootBounds = remember(packName) { mutableStateMapOf<String, Rect>() }
     val selected = selectedNames.toSet()
@@ -127,13 +130,17 @@ fun PackManagerScreen(
         onBack = { if (editing) cancelEditing() else onBack() },
         onEdit = ::enterEditing,
         onComplete = {
-            state.applyPackEdit(
-                packName = packName,
-                originalMd5Order = originalOrder,
-                finalMd5Order = draftOrder,
-                moves = moves,
-                onSuccess = ::cancelEditing,
-            )
+            if (draftOrder == originalOrder && moves.isEmpty()) {
+                cancelEditing()
+            } else {
+                state.applyPackEdit(
+                    packName = packName,
+                    originalMd5Order = originalOrder,
+                    finalMd5Order = draftOrder,
+                    moves = moves,
+                    onSuccess = ::cancelEditing,
+                )
+            }
         },
         onSelectionChange = { selectedNames = it.toList() },
         onItemBoundsChanged = { md5, rect -> itemRootBounds[md5] = rect },
@@ -166,48 +173,128 @@ fun PackManagerScreen(
         },
     )
 
+    fun stageMoveToPack(targetPackName: String) {
+        val batch = draftOrder.filter { it in selected }
+        if (batch.isNotEmpty()) {
+            moves = moves + (targetPackName to (batch + moves[targetPackName].orEmpty()))
+            draftOrder = draftOrder.filterNot { it in selected }
+            selectedNames = emptyList()
+        }
+        choosingTarget = false
+    }
+
     if (choosingTarget) {
+        val targetPacks = remember(state.packs, packName) {
+            orderPacksCollapsedLast(state.packs.filterNot { it.name == packName })
+        }
         AlertDialog(
             onDismissRequest = { choosingTarget = false },
             title = { Text("移动到") },
             text = {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    items(state.packs.filterNot { it.name == packName }, key = { it.name }) { target ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable {
-                                    val batch = draftOrder.filter { it in selected }
-                                    moves = moves + (target.name to (batch + moves[target.name].orEmpty()))
-                                    draftOrder = draftOrder.filterNot { it in selected }
-                                    selectedNames = emptyList()
-                                    choosingTarget = false
+                if (targetPacks.isEmpty()) {
+                    Text(
+                        text = "暂无其他表情包，可直接新建表情包并移入。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.heightIn(max = 420.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        items(targetPacks, key = { it.name }) { target ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { stageMoveToPack(target.name) }
+                                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(10.dp)),
+                                ) {
+                                    PackCover(target, state.repository, Modifier.fillMaxSize())
+                                    if (target.collapsed) {
+                                        Box(
+                                            Modifier
+                                                .fillMaxSize()
+                                                .background(Color.Black.copy(alpha = 0.36f)),
+                                        )
+                                    }
                                 }
-                                .padding(horizontal = 10.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = target.name,
-                                style = MaterialTheme.typography.bodyLarge,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (target.collapsed) {
-                                Text(
-                                    text = "折叠",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(start = 8.dp),
-                                )
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(horizontal = 12.dp),
+                                ) {
+                                    Text(
+                                        text = target.name,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "${target.records.size} 张表情",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (target.collapsed) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    ) {
+                                        Text(
+                                            text = "折叠",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
             },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        choosingTarget = false
+                        creatingTargetPack = true
+                    },
+                ) {
+                    Icon(
+                        imageVector = SettingsIcons.Plus,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    androidx.compose.foundation.layout.Spacer(Modifier.width(4.dp))
+                    Text("新建表情包")
+                }
+            },
             confirmButton = { TextButton(onClick = { choosingTarget = false }) { Text("取消") } },
+        )
+    }
+    if (creatingTargetPack) {
+        PackNameDialog(
+            title = "新建表情包",
+            confirmLabel = "创建并移入",
+            onDismiss = {
+                creatingTargetPack = false
+                choosingTarget = true
+            },
+            onConfirm = { newName ->
+                creatingTargetPack = false
+                state.manage(
+                    operationName = "create_pack",
+                    operation = { createPack(newName); "已创建表情包 $newName" },
+                    onSuccess = { stageMoveToPack(newName) },
+                )
+            },
         )
     }
     if (deleteDialog) {
