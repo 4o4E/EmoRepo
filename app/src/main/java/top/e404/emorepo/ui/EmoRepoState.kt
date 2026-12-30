@@ -361,6 +361,79 @@ class EmoRepoState(
         }
     }
 
+    /** 表情面板列数与底栏拖动快选属于本地展示配置，修改后立即静默保存生效。 */
+    fun updatePanelSettings(columns: Int, packScrubEnabled: Boolean) {
+        if (
+            settings.qqPanelColumns == columns &&
+            settings.qqPanelPackScrubEnabled == packScrubEnabled
+        ) return
+        val updated = settings.copy(
+            qqPanelColumns = columns,
+            qqPanelPackScrubEnabled = packScrubEnabled,
+        ).validated()
+        settings = updated
+        scope.launch {
+            withContext(Dispatchers.IO) { settingsStore.save(updated) }
+            DiagnosticLogger.info(
+                "settings",
+                "panel_settings_saved",
+                fields = mapOf("columns" to columns, "packScrubEnabled" to packScrubEnabled),
+            )
+        }
+    }
+
+    /** 文本与数值配置修改后的后台静默自动保存，不弹全屏转圈或提示条打断输入。 */
+    fun autoSaveSettings(updated: AppSettings) {
+        val previous = settings
+        val candidate = runCatching {
+            updated.copy(
+                setupComplete = previous.setupComplete,
+                remoteUrl = previous.remoteUrl,
+            ).validated()
+        }.getOrNull() ?: return
+        if (candidate == previous) return
+        settings = candidate
+        scope.launch {
+            val recentFilesMayHaveChanged = candidate.deviceId != previous.deviceId ||
+                candidate.recentMaximumRecords != previous.recentMaximumRecords
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    if (recentFilesMayHaveChanged) {
+                        RepositoryLocks.forMutation(repositoryDirectory).withLock {
+                            if (candidate.deviceId != previous.deviceId) {
+                                RecentUsageRepository(
+                                    repositoryDirectory,
+                                    previous.deviceId,
+                                    previous.recentMaximumRecords,
+                                ).renameDevice(candidate.deviceId)
+                            }
+                            RecentUsageRepository(
+                                repositoryDirectory,
+                                candidate.deviceId,
+                                candidate.recentMaximumRecords,
+                            ).trimCurrentDevice()
+                            settingsStore.save(candidate)
+                        }
+                    } else {
+                        settingsStore.save(candidate)
+                    }
+                }
+            }
+            result.onSuccess {
+                if (candidate.backgroundSyncIntervalMinutes != previous.backgroundSyncIntervalMinutes) {
+                    GitSyncScheduler.updatePeriodic(context, candidate)
+                }
+                if (recentFilesMayHaveChanged) {
+                    GitSyncScheduler.requestAfterModification(context)
+                }
+                DiagnosticLogger.info("settings", "settings_auto_saved")
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+                DiagnosticLogger.error("settings", "settings_auto_save_failed", error = error)
+            }
+        }
+    }
+
     fun updateSettings(updated: AppSettings) {
         scope.launch {
             busy = true

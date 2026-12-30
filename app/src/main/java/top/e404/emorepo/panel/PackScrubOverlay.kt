@@ -3,6 +3,8 @@ package top.e404.emorepo.panel
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.text.TextUtils
@@ -11,32 +13,30 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
-import android.widget.LinearLayout
 import android.widget.TextView
 import coil3.request.Disposable
 import top.e404.emorepo.ipc.EmoRepoIpcContract
 
 /**
- * 共享表情面板底栏拖动快选时的 Dock 鱼眼浮层：
- * - 顶部悬浮包名胶囊（随手指 X 水平居中跟随）；
- * - 底部鱼眼表情包图标带（当前包最大、左右包次大、更远渐进缩小，超屏数量在两侧折叠计数收拢）；
- * - 折叠区表情包封面叠加灰色半透明覆盖层清晰标记。
+ * 零重建高性能悬浮鱼眼快选层：
+ * - 不固定贴在底部正中，直接悬浮在表情列表上方，手指滑到哪儿，放大表情就跟随显示在哪儿；
+ * - 中心高亮表情无边框、无背景框、放得更大、抬得更高；左右相邻次大，更远缩小淡出，无任何数字计数；
+ * - 折叠包封面叠加灰色半透明遮罩；
+ * - 预分配固定槽位，拖动期间仅更新 translationX/translationY/scaleX/scaleY/alpha（纯 GPU 属性，零 layout），
+ *   并按 packId 缓存已加载封面与优先直读 PanelFirstFrameCache 首帧，彻底消除滑动卡顿。
  */
 internal class PackScrubOverlay(
     private val context: Context,
     private val dark: Boolean,
-    private val surfaceColor: Int,
-    private val selectedColor: Int,
     private val foregroundColor: Int,
-    private val secondaryColor: Int,
-    private val loadCover: (ImageView, SharedPanelPack) -> Disposable?,
+    private val loadStaticCover: (ImageView, SharedPanelPack, onDrawableReady: (Drawable) -> Unit) -> Disposable?,
 ) {
     private val container = FrameLayout(context)
     private val nameChip = TextView(context)
-    private val dockBackground = LinearLayout(context)
-    private val leftFoldBadge = TextView(context)
-    private val rightFoldBadge = TextView(context)
-    private val slotViews = mutableListOf<DockSlotView>()
+    private val slotViews: List<FloatingSlotView>
+    private val coverDrawableCache = LinkedHashMap<String, Drawable>(64, 0.75f, true)
+    private var lastSelectedPackId: String? = null
+    private var cachedNameChipWidth: Int = 0
 
     val view: View
         get() = container
@@ -46,7 +46,17 @@ internal class PackScrubOverlay(
         container.isClickable = false
         container.clipChildren = false
         container.clipToPadding = false
-        container.elevation = dp(12).toFloat()
+        container.elevation = dp(14).toFloat()
+
+        val slotSizePx = dp(SELECTED_SLOT_SIZE_DP)
+        slotViews = List(MAX_SLOT_COUNT) {
+            FloatingSlotView(slotSizePx).also { slot ->
+                container.addView(
+                    slot.root,
+                    FrameLayout.LayoutParams(slotSizePx, slotSizePx, Gravity.BOTTOM or Gravity.START),
+                )
+            }
+        }
 
         nameChip.apply {
             textSize = 13f
@@ -56,184 +66,155 @@ internal class PackScrubOverlay(
             ellipsize = TextUtils.TruncateAt.END
             setPadding(dp(12), dp(5), dp(12), dp(5))
             background = GradientDrawable().apply {
-                setColor(if (dark) Color.rgb(52, 52, 58) else Color.WHITE)
+                setColor(if (dark) Color.argb(232, 42, 42, 48) else Color.argb(240, 255, 255, 255))
                 cornerRadius = dp(14).toFloat()
-                setStroke(dp(1), if (dark) Color.argb(90, 255, 255, 255) else Color.argb(40, 0, 0, 0))
             }
-            elevation = dp(6).toFloat()
+            elevation = dp(16).toFloat()
         }
-
-        dockBackground.apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            clipChildren = false
-            clipToPadding = false
-            setPadding(dp(8), dp(6), dp(8), dp(6))
-            background = GradientDrawable().apply {
-                setColor(surfaceColor)
-                cornerRadii = floatArrayOf(
-                    dp(18).toFloat(), dp(18).toFloat(),
-                    dp(18).toFloat(), dp(18).toFloat(),
-                    0f, 0f, 0f, 0f,
-                )
-            }
-            elevation = dp(8).toFloat()
-        }
-
-        configureFoldBadge(leftFoldBadge)
-        configureFoldBadge(rightFoldBadge)
-
-        container.addView(
-            dockBackground,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(DOCK_BAR_HEIGHT_DP),
-                Gravity.BOTTOM,
-            ),
-        )
         container.addView(
             nameChip,
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM or Gravity.START,
-            ).apply {
-                bottomMargin = dp(DOCK_BAR_HEIGHT_DP + 10)
-            },
+            ),
         )
     }
 
-    fun show(
+    /**
+     * 更新悬浮鱼眼位置与缩放：每帧只改 GPU 变换属性，不调用 removeAllViews / addView / requestLayout。
+     */
+    fun update(
         packs: List<SharedPanelPack>,
         selectedIndex: Int,
         fingerLocalX: Float,
         barWidth: Float,
     ) {
         if (packs.isEmpty()) return
-        container.visibility = View.VISIBLE
-        val maxSlots = computeMaxSlotsForWidth(barWidth)
-        val window = computeDockFisheyeWindow(
+        if (container.visibility != View.VISIBLE) {
+            container.visibility = View.VISIBLE
+        }
+
+        val slots = computeFloatingFisheyeSlots(
             packCount = packs.size,
             selectedIndex = selectedIndex,
-            maxVisibleSlots = maxSlots,
+            halfRadius = DEFAULT_FISHEYE_HALF_RADIUS,
         )
-        val selectedPack = packs[window.selectedIndex]
-        nameChip.text = if (selectedPack.collapsed) {
-            "${selectedPack.displayName} · 折叠"
-        } else {
-            selectedPack.displayName
-        }
+        val slotSizePx = dp(SELECTED_SLOT_SIZE_DP).toFloat()
+        val halfSlot = slotSizePx / 2f
+        val edgeClamp = dp(10).toFloat() + halfSlot
+        val maxCenterX = (barWidth - edgeClamp).coerceAtLeast(edgeClamp)
+        val anchorCenterX = fingerLocalX.coerceIn(edgeClamp, maxCenterX)
 
-        dockBackground.removeAllViews()
-        if (window.leftHiddenCount > 0) {
-            leftFoldBadge.text = "+${window.leftHiddenCount}"
-            dockBackground.addView(leftFoldBadge)
-        }
+        // 悬浮在表情列表上方（抬高避开拇指与底栏），当前选中项位置更高
+        val baseBottomOffset = -dp(FLOATING_BASE_ELEVATION_DP).toFloat()
+        val maxLiftPx = dp(SELECTED_EXTRA_LIFT_DP).toFloat()
 
-        ensureSlotPool(window.slots.size)
-        for (i in window.slots.indices) {
-            val spec = window.slots[i]
+        // 计算相对中心槽位的紧凑水平排布偏移，保持左右无缝衔接且不遮挡
+        val xOffsets = computeHorizontalOffsets(slots, slotSizePx)
+
+        for (i in slotViews.indices) {
             val slotView = slotViews[i]
-            val pack = packs[spec.packIndex]
-            slotView.bind(pack, spec)
-            dockBackground.addView(slotView.root)
+            if (i < slots.size) {
+                val spec = slots[i]
+                val pack = packs[spec.packIndex]
+                slotView.bindPack(pack)
+                slotView.root.visibility = View.VISIBLE
+                slotView.root.scaleX = spec.scale
+                slotView.root.scaleY = spec.scale
+                slotView.root.alpha = spec.alpha
+                slotView.root.translationX = anchorCenterX + xOffsets[i] - halfSlot
+                slotView.root.translationY = baseBottomOffset - maxLiftPx * spec.liftFactor
+                slotView.root.z = when (kotlin.math.abs(spec.offsetFromSelected)) {
+                    0 -> dp(12).toFloat()
+                    1 -> dp(8).toFloat()
+                    2 -> dp(4).toFloat()
+                    else -> 0f
+                }
+            } else {
+                slotView.root.visibility = View.GONE
+            }
         }
 
-        // 释放本帧未使用的槽位加载任务
-        for (i in window.slots.size until slotViews.size) {
-            slotViews[i].clear()
+        val selectedPack = packs[selectedIndex.coerceIn(0, packs.lastIndex)]
+        if (lastSelectedPackId != selectedPack.id) {
+            lastSelectedPackId = selectedPack.id
+            nameChip.text = if (selectedPack.collapsed) {
+                "${selectedPack.displayName} · 折叠"
+            } else {
+                selectedPack.displayName
+            }
+            nameChip.measure(
+                View.MeasureSpec.makeMeasureSpec(barWidth.toInt().coerceAtLeast(1), View.MeasureSpec.AT_MOST),
+                View.MeasureSpec.makeMeasureSpec(dp(36), View.MeasureSpec.AT_MOST),
+            )
+            cachedNameChipWidth = nameChip.measuredWidth
         }
 
-        if (window.rightHiddenCount > 0) {
-            rightFoldBadge.text = "+${window.rightHiddenCount}"
-            dockBackground.addView(rightFoldBadge)
-        }
-
-        val selectedSlotIndex = window.slots.indexOfFirst { it.packIndex == window.selectedIndex }
-        val selectedSlotView = selectedSlotIndex.takeIf { it >= 0 }?.let { slotViews[it].root }
-        positionNameChip(selectedSlotView, fingerLocalX, barWidth)
+        val chipMargin = dp(10).toFloat()
+        val maxChipLeft = (barWidth - cachedNameChipWidth - chipMargin).coerceAtLeast(chipMargin)
+        nameChip.translationX = (anchorCenterX - cachedNameChipWidth / 2f).coerceIn(chipMargin, maxChipLeft)
+        nameChip.translationY = baseBottomOffset - maxLiftPx - slotSizePx - dp(10).toFloat()
     }
 
     fun hide() {
         if (container.visibility == View.GONE) return
         container.visibility = View.GONE
-        slotViews.forEach(DockSlotView::clear)
-        dockBackground.removeAllViews()
+        lastSelectedPackId = null
+        slotViews.forEach { slot ->
+            slot.root.visibility = View.GONE
+        }
     }
 
     fun dispose() {
         hide()
-        slotViews.clear()
+        slotViews.forEach(FloatingSlotView::dispose)
+        coverDrawableCache.clear()
     }
 
-    private fun positionNameChip(selectedSlotView: View?, fallbackX: Float, barWidth: Float) {
-        nameChip.measure(
-            View.MeasureSpec.makeMeasureSpec(barWidth.toInt().coerceAtLeast(1), View.MeasureSpec.AT_MOST),
-            View.MeasureSpec.makeMeasureSpec(dp(40), View.MeasureSpec.AT_MOST),
-        )
-        val chipWidth = nameChip.measuredWidth
-        val margin = dp(12).toFloat()
-        val maxLeft = (barWidth - chipWidth - margin).coerceAtLeast(margin)
-        val anchorX = if (selectedSlotView != null && selectedSlotView.width > 0) {
-            selectedSlotView.x + selectedSlotView.width / 2f
-        } else {
-            fallbackX
+    private fun computeHorizontalOffsets(slots: List<DockSlotSpec>, baseSizePx: Float): FloatArray {
+        val offsets = FloatArray(slots.size)
+        val centerPos = slots.indexOfFirst { it.offsetFromSelected == 0 }
+        if (centerPos < 0) return offsets
+
+        val gapPx = dp(SLOT_GAP_DP).toFloat()
+        offsets[centerPos] = 0f
+
+        var prevOffset = 0f
+        var prevHalf = baseSizePx * slots[centerPos].scale / 2f
+        for (i in centerPos - 1 downTo 0) {
+            val curHalf = baseSizePx * slots[i].scale / 2f
+            val curOffset = prevOffset - prevHalf - gapPx - curHalf
+            offsets[i] = curOffset
+            prevOffset = curOffset
+            prevHalf = curHalf
         }
-        nameChip.translationX = (anchorX - chipWidth / 2f).coerceIn(margin, maxLeft)
-        // 首帧布局完成后再精确对齐一次选中槽位的真实水平中心
-        if (selectedSlotView != null) {
-            dockBackground.post {
-                if (container.visibility != View.VISIBLE || selectedSlotView.width <= 0) return@post
-                val realCenterX = selectedSlotView.x + selectedSlotView.width / 2f
-                nameChip.translationX = (realCenterX - nameChip.measuredWidth / 2f).coerceIn(margin, maxLeft)
-            }
+
+        prevOffset = 0f
+        prevHalf = baseSizePx * slots[centerPos].scale / 2f
+        for (i in centerPos + 1 until slots.size) {
+            val curHalf = baseSizePx * slots[i].scale / 2f
+            val curOffset = prevOffset + prevHalf + gapPx + curHalf
+            offsets[i] = curOffset
+            prevOffset = curOffset
+            prevHalf = curHalf
         }
+        return offsets
     }
 
-    private fun computeMaxSlotsForWidth(barWidth: Float): Int {
-        val widthDp = if (barWidth > 0f) {
-            barWidth / context.resources.displayMetrics.density
-        } else {
-            360f
-        }
-        return when {
-            widthDp >= 560f -> 11
-            widthDp >= 400f -> 9
-            else -> 7
-        }
-    }
-
-    private fun ensureSlotPool(required: Int) {
-        while (slotViews.size < required) {
-            slotViews += DockSlotView()
+    private fun rememberCover(key: String, drawable: Drawable) {
+        coverDrawableCache[key] = drawable
+        if (coverDrawableCache.size > MAX_COVER_CACHE_ENTRIES) {
+            val oldest = coverDrawableCache.entries.iterator().next().key
+            coverDrawableCache.remove(oldest)
         }
     }
 
-    private fun configureFoldBadge(view: TextView) {
-        view.textSize = 11f
-        view.setTextColor(secondaryColor)
-        view.gravity = Gravity.CENTER
-        view.setPadding(dp(5), dp(3), dp(5), dp(3))
-        view.background = GradientDrawable().apply {
-            setColor(if (dark) Color.argb(90, 255, 255, 255) else Color.argb(26, 0, 0, 0))
-            cornerRadius = dp(10).toFloat()
-        }
-        view.layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-        ).apply {
-            marginStart = dp(2)
-            marginEnd = dp(2)
-            bottomMargin = dp(12)
-        }
-    }
-
-    private inner class DockSlotView {
+    private inner class FloatingSlotView(sizePx: Int) {
         val root = FrameLayout(context)
-        private val card = FrameLayout(context)
         private val cover = ImageView(context)
         private val collapsedScrim = View(context)
-        private var boundPackKey: String? = null
+        private var boundKey: String? = null
         private var disposable: Disposable? = null
 
         init {
@@ -241,89 +222,74 @@ internal class PackScrubOverlay(
                 root.isForceDarkAllowed = false
                 cover.isForceDarkAllowed = false
             }
-            root.clipChildren = false
-            root.clipToPadding = false
+            root.visibility = View.GONE
+            root.pivotX = sizePx / 2f
+            root.pivotY = sizePx.toFloat()
 
             cover.scaleType = ImageView.ScaleType.FIT_CENTER
             cover.setBackgroundColor(Color.TRANSPARENT)
 
             collapsedScrim.background = GradientDrawable().apply {
                 setColor(COLLAPSED_COVER_SCRIM_COLOR)
-                cornerRadius = dp(10).toFloat()
+                cornerRadius = dp(12).toFloat()
             }
             collapsedScrim.visibility = View.GONE
 
-            card.addView(
+            root.addView(
                 cover,
                 FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT,
                 ),
             )
-            card.addView(
+            root.addView(
                 collapsedScrim,
                 FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT,
                 ),
             )
-            root.addView(
-                card,
-                FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    Gravity.CENTER,
-                ),
-            )
         }
 
-        fun bind(pack: SharedPanelPack, spec: DockSlotSpec) {
-            val basePx = dp(BASE_SLOT_DP)
-            val sizePx = (basePx * spec.scale).toInt().coerceAtLeast(dp(24))
-            val marginPx = if (spec.distanceFromSelected <= 1) dp(3) else dp(1)
-            val liftPx = (dp(MAX_LIFT_DP) * spec.liftFactor).toInt()
-
-            root.layoutParams = LinearLayout.LayoutParams(sizePx, sizePx).apply {
-                marginStart = marginPx
-                marginEnd = marginPx
-                bottomMargin = dp(4) + liftPx
-            }
-            root.alpha = spec.alpha
-            root.z = when (spec.distanceFromSelected) {
-                0 -> dp(8).toFloat()
-                1 -> dp(4).toFloat()
-                else -> 0f
-            }
-
-            val pad = if (spec.distanceFromSelected == 0) dp(4) else dp(2)
-            card.setPadding(pad, pad, pad, pad)
-            card.background = GradientDrawable().apply {
-                setColor(if (spec.distanceFromSelected == 0) selectedColor else Color.TRANSPARENT)
-                cornerRadius = dp(12).toFloat()
-                if (spec.distanceFromSelected == 0) {
-                    setStroke(dp(1), if (dark) Color.argb(140, 255, 255, 255) else Color.argb(90, 45, 105, 175))
-                }
-            }
-
+        fun bindPack(pack: SharedPanelPack) {
             collapsedScrim.visibility = if (pack.collapsed) View.VISIBLE else View.GONE
+            val key = "${pack.id}:${pack.coverPackId}:${pack.coverItemId}"
+            if (boundKey == key) return
 
-            val nextKey = "${pack.id}:${pack.coverPackId}:${pack.coverItemId}"
-            if (boundPackKey != nextKey) {
-                disposable?.dispose()
-                disposable = null
-                cover.setImageDrawable(null)
-                boundPackKey = nextKey
-                disposable = loadCover(cover, pack)
-                if (disposable == null && pack.id == EmoRepoIpcContract.VIRTUAL_RECENT_PACK_ID) {
-                    cover.setImageResource(android.R.drawable.ic_menu_recent_history)
-                }
-            }
-        }
-
-        fun clear() {
             disposable?.dispose()
             disposable = null
-            boundPackKey = null
+            boundKey = key
+
+            // 1. 优先命中进程内封面 Drawable 缓存（0ms 同步渲染）
+            coverDrawableCache[key]?.let { cached ->
+                cover.setImageDrawable(cached)
+                return
+            }
+
+            // 2. 其次直读 PanelFirstFrameCache 内存首帧位图（0ms 同步渲染，避免动图慢解码）
+            val coverItemId = pack.coverItemId
+            if (coverItemId != null) {
+                PanelFirstFrameCache.get(coverItemId)?.let { bitmap ->
+                    val drawable = BitmapDrawable(context.resources, bitmap)
+                    rememberCover(key, drawable)
+                    cover.setImageDrawable(drawable)
+                    return
+                }
+            }
+
+            cover.setImageDrawable(null)
+            disposable = loadStaticCover(cover, pack) { loaded ->
+                rememberCover(key, loaded)
+            }
+            if (disposable == null && pack.id == EmoRepoIpcContract.VIRTUAL_RECENT_PACK_ID) {
+                cover.setImageResource(android.R.drawable.ic_menu_recent_history)
+            }
+        }
+
+        fun dispose() {
+            disposable?.dispose()
+            disposable = null
+            boundKey = null
             cover.setImageDrawable(null)
         }
     }
@@ -332,9 +298,12 @@ internal class PackScrubOverlay(
         (value * context.resources.displayMetrics.density + 0.5f).toInt()
 
     companion object {
-        private const val BASE_SLOT_DP = 38
-        private const val MAX_LIFT_DP = 14
-        private const val DOCK_BAR_HEIGHT_DP = 82
+        private const val MAX_SLOT_COUNT = DEFAULT_FISHEYE_HALF_RADIUS * 2 + 1
+        private const val SELECTED_SLOT_SIZE_DP = 82
+        private const val FLOATING_BASE_ELEVATION_DP = 84
+        private const val SELECTED_EXTRA_LIFT_DP = 20
+        private const val SLOT_GAP_DP = 6
+        private const val MAX_COVER_CACHE_ENTRIES = 96
         internal val COLLAPSED_COVER_SCRIM_COLOR: Int = Color.argb(128, 128, 128, 128)
     }
 }

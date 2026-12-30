@@ -15,31 +15,26 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PlainTooltip
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.rememberTooltipState
@@ -51,11 +46,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -72,36 +65,49 @@ import top.e404.emorepo.qqbot.QqBotSettings
 import top.e404.emorepo.qqbot.QqBotSettingsStore
 
 private const val QQ_BOT_DASHBOARD_URL = "https://q.qq.com/qqbot/dashboard/"
+private const val TEMPLATE_HELPER_TEXT =
+    "留空则跳过该阶段发送。可用占位符：<package>、<count>、<duplicate_count>、<filename>、<commit>、<error>。"
+
+private enum class QqBotBasicDialog {
+    NONE,
+    APP_ID,
+    APP_SECRET,
+    DEFAULT_PACKAGE,
+    CONFIRM_UNBIND,
+}
+
+private enum class QqBotAdvancedDialog {
+    NONE,
+    KEEP_ALIVE_MODE,
+    ALLOWED_OPENIDS,
+    DEBOUNCE_SECONDS,
+    COMMIT_MESSAGE,
+    MSG_ON_ADDED,
+    MSG_ON_PUSHED,
+    MSG_ON_DUPLICATE,
+    MSG_UNSUPPORTED,
+    MSG_ON_ERROR,
+    MSG_PAIRING_SUCCESS,
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun QqBotSettingsScreen(state: EmoRepoState, onBack: () -> Unit) {
+fun QqBotSettingsScreen(
+    state: EmoRepoState,
+    onBack: () -> Unit,
+    onOpenAdvanced: () -> Unit,
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val settingsStore = remember(context) { QqBotSettingsStore(context) }
     val secretStore = remember(context) { KeystoreQqBotSecretStore(context) }
     val runtimeState by QqBotRuntime.state.collectAsState()
 
-    var initial by remember { mutableStateOf(settingsStore.load()) }
-    var enabled by remember(initial) { mutableStateOf(initial.enabled) }
-    var keepAliveMode by remember(initial) { mutableStateOf(initial.keepAliveMode) }
-    var autoStartOnBoot by remember(initial) { mutableStateOf(initial.autoStartOnBoot) }
-    var appId by remember(initial) { mutableStateOf(initial.appId) }
-    var newSecret by remember { mutableStateOf("") }
+    var settings by remember { mutableStateOf(settingsStore.load()) }
     var hasSecret by remember { mutableStateOf(secretStore.hasSecret()) }
-    var defaultPackage by remember(initial) { mutableStateOf(initial.defaultPackage) }
-    var allowedOpenids by remember(initial) { mutableStateOf(initial.allowedUserOpenids) }
     var pairedOpenid by remember { mutableStateOf(settingsStore.loadPairedUserOpenid()) }
-    var commitMessage by remember(initial) { mutableStateOf(initial.commitMessage) }
-    var debounceSeconds by remember(initial) { mutableStateOf(initial.pushDebounceSeconds.toString()) }
-    var msgOnAdded by remember(initial) { mutableStateOf(initial.msgOnAdded) }
-    var msgOnPushed by remember(initial) { mutableStateOf(initial.msgOnPushed) }
-    var msgOnDuplicate by remember(initial) { mutableStateOf(initial.msgOnDuplicate) }
-    var msgUnsupported by remember(initial) { mutableStateOf(initial.msgUnsupported) }
-    var msgOnError by remember(initial) { mutableStateOf(initial.msgOnError) }
-    var msgPairingSuccess by remember(initial) { mutableStateOf(initial.msgPairingSuccess) }
-    var advancedExpanded by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
+    var activeDialog by remember { mutableStateOf(QqBotBasicDialog.NONE) }
 
     var accessibilityRunning by remember {
         mutableStateOf(
@@ -113,9 +119,11 @@ fun QqBotSettingsScreen(state: EmoRepoState, onBack: () -> Unit) {
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                settings = settingsStore.load()
+                hasSecret = secretStore.hasSecret()
+                pairedOpenid = settingsStore.loadPairedUserOpenid()
                 accessibilityRunning = EmoRepoAccessibilityService.isRunning() ||
                     EmoRepoAccessibilityService.isEnabledInSettings(context)
-                pairedOpenid = settingsStore.loadPairedUserOpenid()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -128,27 +136,8 @@ fun QqBotSettingsScreen(state: EmoRepoState, onBack: () -> Unit) {
         QqBotRuntime.reconcile(context)
     }
 
-    fun buildCandidate(targetEnabled: Boolean): QqBotSettings = QqBotSettings(
-        enabled = targetEnabled,
-        keepAliveMode = keepAliveMode,
-        autoStartOnBoot = autoStartOnBoot,
-        appId = appId,
-        defaultPackage = defaultPackage,
-        allowedUserOpenids = allowedOpenids,
-        commitMessage = commitMessage,
-        pushDebounceSeconds = debounceSeconds.toIntOrNull() ?: -1,
-        msgOnAdded = msgOnAdded,
-        msgOnPushed = msgOnPushed,
-        msgOnDuplicate = msgOnDuplicate,
-        msgUnsupported = msgUnsupported,
-        msgOnError = msgOnError,
-        msgPairingSuccess = msgPairingSuccess,
-    )
-
-    fun persistAndApply(targetEnabled: Boolean, showSavedToast: Boolean) {
-        val effectiveHasSecret = hasSecret || newSecret.isNotBlank()
-        val candidate = buildCandidate(targetEnabled)
-        if (targetEnabled) {
+    fun persist(candidate: QqBotSettings, effectiveHasSecret: Boolean = hasSecret): Boolean {
+        if (candidate.enabled) {
             val packNames = state.packs.map { it.name }.toSet()
             val error = runCatching {
                 candidate.validateForActivation(
@@ -159,28 +148,15 @@ fun QqBotSettingsScreen(state: EmoRepoState, onBack: () -> Unit) {
             }.exceptionOrNull()?.message
             if (error != null) {
                 validationError = error
-                enabled = false
-                return
+                return false
             }
-        } else if (candidate.pushDebounceSeconds < 0) {
-            validationError = "防抖秒数必须为非负整数"
-            return
         }
-
-        // 若输入框填写了新的 AppSecret，随保存或开启开关一并加密落盘，避免分两步保存踩坑
-        if (newSecret.isNotBlank()) {
-            secretStore.save(newSecret)
-            hasSecret = secretStore.hasSecret()
-            newSecret = ""
-        }
-
         validationError = null
         settingsStore.save(candidate)
-        initial = settingsStore.load()
-        enabled = initial.enabled
+        settings = settingsStore.load()
         if (
-            targetEnabled &&
-            keepAliveMode == QqBotKeepAliveMode.FOREGROUND_SERVICE &&
+            candidate.enabled &&
+            candidate.keepAliveMode == QqBotKeepAliveMode.FOREGROUND_SERVICE &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
                 PackageManager.PERMISSION_GRANTED
@@ -189,368 +165,525 @@ fun QqBotSettingsScreen(state: EmoRepoState, onBack: () -> Unit) {
         } else {
             QqBotRuntime.reconcile(context)
         }
-        if (showSavedToast) {
-            Toast.makeText(context, "配置已保存", Toast.LENGTH_SHORT).show()
-        }
+        return true
     }
 
     LazyColumn(
-        modifier = Modifier.padding(horizontal = 16.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                OutlinedButton(onClick = onBack) { Text("返回") }
-                Text("QQ 官方机器人收录", style = MaterialTheme.typography.titleLarge)
-            }
-        }
+        item { SettingsTopBar(title = "QQ 官方机器人收录", onBack = onBack) }
 
         item {
-            BotSettingsCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("启用 QQ 机器人收录", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            runtimeStatusText(enabled, runtimeState),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(
-                        checked = enabled,
-                        onCheckedChange = { checked -> persistAndApply(checked, showSavedToast = false) },
-                    )
-                }
-
-                validationError?.let { err ->
-                    Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                }
-                runtimeState.lastError?.takeIf { enabled }?.let { err ->
-                    Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                }
-
+            SettingsGroup("运行状态") {
+                val activeError = validationError ?: runtimeState.lastError?.takeIf { settings.enabled }
+                val statusSubtitle = activeError ?: runtimeStatusText(settings.enabled, runtimeState)
+                SettingsSwitchRow(
+                    icon = SettingsIcons.Bot,
+                    title = "启用 QQ 机器人收录",
+                    subtitle = statusSubtitle,
+                    subtitleIsError = activeError != null,
+                    checked = settings.enabled,
+                    onCheckedChange = { checked ->
+                        persist(settings.copy(enabled = checked))
+                    },
+                )
                 if (
-                    enabled &&
-                    keepAliveMode == QqBotKeepAliveMode.ACCESSIBILITY_SERVICE &&
+                    settings.enabled &&
+                    settings.keepAliveMode == QqBotKeepAliveMode.ACCESSIBILITY_SERVICE &&
                     !accessibilityRunning
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            "无障碍服务未开启",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                        OutlinedButton(
-                            onClick = {
-                                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                            },
-                        ) { Text("打开无障碍设置") }
-                    }
+                    SettingsGroupDivider()
+                    SettingsNavigationRow(
+                        icon = SettingsIcons.Shield,
+                        title = "打开无障碍设置",
+                        subtitle = "无障碍服务未开启，点击前往系统开启",
+                        subtitleIsError = true,
+                        onClick = {
+                            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        },
+                    )
                 }
             }
         }
 
         item {
-            BotSettingsCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("机器人与默认表情包", style = MaterialTheme.typography.titleMedium)
-                    TextButton(
-                        onClick = { openUrl(context, QQ_BOT_DASHBOARD_URL) },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    ) {
-                        Text("前往开放平台")
-                    }
-                }
-                OutlinedTextField(
-                    value = appId,
-                    onValueChange = { appId = it },
-                    label = { Text("AppID") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth(),
+            SettingsGroup("基本配置") {
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Link,
+                    title = "前往 QQ 开放平台",
+                    subtitle = "q.qq.com/qqbot/dashboard",
+                    onClick = { openUrl(context, QQ_BOT_DASHBOARD_URL) },
                 )
-                OutlinedTextField(
-                    value = newSecret,
-                    onValueChange = { newSecret = it },
-                    label = { Text(if (hasSecret) "AppSecret（已加密保存，输入新值可更新）" else "AppSecret") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth(),
+                SettingsGroupDivider()
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Bot,
+                    title = "AppID",
+                    subtitle = settings.appId.ifBlank { "未配置" },
+                    onClick = { activeDialog = QqBotBasicDialog.APP_ID },
                 )
-                if (hasSecret) {
-                    OutlinedButton(
+                SettingsGroupDivider()
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Key,
+                    title = "AppSecret",
+                    subtitle = if (hasSecret) "已加密保存（点击更新或清除）" else "未配置",
+                    onClick = { activeDialog = QqBotBasicDialog.APP_SECRET },
+                )
+                SettingsGroupDivider()
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Folder,
+                    title = "默认收录表情包",
+                    subtitle = settings.defaultPackage.ifBlank { "未选择" },
+                    onClick = { activeDialog = QqBotBasicDialog.DEFAULT_PACKAGE },
+                )
+                SettingsGroupDivider()
+                val pendingCode = runtimeState.pendingPairingCode
+                val currentPaired = pairedOpenid ?: settingsStore.loadPairedUserOpenid()
+                val pairingTooltip =
+                    "未配置白名单时，启动后会在内存生成一次性配对码（未绑定前每次启动都不同）。" +
+                        "复制后在 QQ 私聊发给机器人即完成绑定，之后不再生成；需换号时点解除绑定。"
+                when {
+                    !pendingCode.isNullOrBlank() -> SettingsNavigationRow(
+                        icon = SettingsIcons.Person,
+                        title = "私聊配对",
+                        subtitle = "配对码：$pendingCode（点击复制）",
+                        tooltip = pairingTooltip,
+                        showChevron = false,
                         onClick = {
-                            secretStore.clear()
-                            hasSecret = false
-                            if (enabled) {
-                                persistAndApply(false, showSavedToast = false)
-                            }
-                            Toast.makeText(context, "已清除 AppSecret", Toast.LENGTH_SHORT).show()
+                            copyToClipboard(context, pendingCode)
+                            Toast.makeText(context, "已复制配对码", Toast.LENGTH_SHORT).show()
                         },
-                    ) { Text("清除已保存 Secret") }
+                    )
+                    settings.allowedUserOpenids.isNotBlank() -> SettingsNavigationRow(
+                        icon = SettingsIcons.Person,
+                        title = "私聊配对",
+                        subtitle = "已使用手动白名单授权",
+                        tooltip = pairingTooltip,
+                        showChevron = false,
+                        enabled = false,
+                        onClick = {},
+                    )
+                    !currentPaired.isNullOrBlank() || runtimeState.paired -> SettingsNavigationRow(
+                        icon = SettingsIcons.Person,
+                        title = "私聊配对",
+                        subtitle = "已完成私聊绑定（点击解除绑定）",
+                        tooltip = pairingTooltip,
+                        onClick = { activeDialog = QqBotBasicDialog.CONFIRM_UNBIND },
+                    )
+                    else -> SettingsNavigationRow(
+                        icon = SettingsIcons.Person,
+                        title = "私聊配对",
+                        subtitle = "开启后将自动生成一次性配对码",
+                        tooltip = pairingTooltip,
+                        showChevron = false,
+                        enabled = false,
+                        onClick = {},
+                    )
                 }
+            }
+        }
 
-                Text("默认收录表情包", style = MaterialTheme.typography.labelLarge)
+        item {
+            SettingsGroup("更多") {
+                val keepAliveLabel = if (settings.keepAliveMode == QqBotKeepAliveMode.FOREGROUND_SERVICE) {
+                    "独立前台服务"
+                } else {
+                    "随无障碍服务"
+                }
+                val debounceLabel = if (settings.pushDebounceSeconds == 0) {
+                    "立即同步"
+                } else {
+                    "防抖 ${settings.pushDebounceSeconds}s"
+                }
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Tune,
+                    title = "高级设置",
+                    subtitle = "$keepAliveLabel · $debounceLabel · 回复模板",
+                    onClick = onOpenAdvanced,
+                )
+            }
+        }
+    }
+
+    when (activeDialog) {
+        QqBotBasicDialog.APP_ID -> SettingsTextInputDialog(
+            title = "AppID",
+            initialValue = settings.appId,
+            label = "机器人 AppID",
+            keyboardType = KeyboardType.Number,
+            digitsOnly = true,
+            onDismiss = { activeDialog = QqBotBasicDialog.NONE },
+            onConfirm = { raw ->
+                activeDialog = QqBotBasicDialog.NONE
+                persist(settings.copy(appId = raw.trim()))
+            },
+        )
+
+        QqBotBasicDialog.APP_SECRET -> SettingsTextInputDialog(
+            title = "AppSecret",
+            initialValue = "",
+            label = "输入新 AppSecret",
+            helperText = "经 Android Keystore 加密保存，不回显明文。",
+            isPassword = true,
+            clearButtonLabel = if (hasSecret) "清除" else null,
+            validate = { raw -> if (raw.isBlank()) "请输入 AppSecret，或点击「清除」移除现有凭据" else null },
+            onClear = {
+                activeDialog = QqBotBasicDialog.NONE
+                secretStore.clear()
+                hasSecret = false
+                if (settings.enabled) {
+                    persist(settings.copy(enabled = false), effectiveHasSecret = false)
+                }
+                Toast.makeText(context, "已清除 AppSecret", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { activeDialog = QqBotBasicDialog.NONE },
+            onConfirm = { raw ->
+                activeDialog = QqBotBasicDialog.NONE
+                secretStore.save(raw.trim())
+                hasSecret = secretStore.hasSecret()
+                if (settings.enabled) {
+                    QqBotRuntime.reconcile(context)
+                }
+            },
+        )
+
+        QqBotBasicDialog.DEFAULT_PACKAGE -> AlertDialog(
+            onDismissRequest = { activeDialog = QqBotBasicDialog.NONE },
+            title = { Text("默认收录表情包") },
+            text = {
                 if (state.packs.isEmpty()) {
                     Text(
                         "仓库暂无表情包，请先在首页新建表情包。",
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp)
+                            .verticalScroll(rememberScrollState()),
                     ) {
-                        state.packs.forEach { pack ->
-                            FilterChip(
-                                selected = defaultPackage == pack.name,
-                                onClick = { defaultPackage = pack.name },
-                                label = { Text(pack.name) },
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        item {
-            BotSettingsCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text("私聊配对", style = MaterialTheme.typography.titleMedium)
-                        HelpTooltipButton(
-                            "未配置白名单时，启动后会在内存生成一次性配对码（未绑定前每次启动都不同）。" +
-                                "复制后在 QQ 私聊发给机器人即完成绑定，之后不再生成；需换号时点解除绑定。",
-                        )
-                    }
-                }
-                val pendingCode = runtimeState.pendingPairingCode
-                val currentPaired = pairedOpenid ?: settingsStore.loadPairedUserOpenid()
-                if (!pendingCode.isNullOrBlank()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("配对码：$pendingCode", style = MaterialTheme.typography.titleMedium)
-                        OutlinedButton(
-                            onClick = {
-                                copyToClipboard(context, pendingCode)
-                                Toast.makeText(context, "已复制配对码", Toast.LENGTH_SHORT).show()
-                            },
-                        ) { Text("复制") }
-                    }
-                } else if (allowedOpenids.isNotBlank()) {
-                    Text("已使用白名单授权", style = MaterialTheme.typography.bodySmall)
-                } else if (!currentPaired.isNullOrBlank() || runtimeState.paired) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("已完成私聊绑定", style = MaterialTheme.typography.bodyMedium)
-                        OutlinedButton(
-                            onClick = {
-                                settingsStore.savePairedUserOpenid(null)
-                                pairedOpenid = null
-                                QqBotRuntime.reconcile(context)
-                                Toast.makeText(context, "已解除绑定", Toast.LENGTH_SHORT).show()
-                            },
-                        ) { Text("解除绑定") }
-                    }
-                } else {
-                    Text(
-                        "开启后将自动生成一次性配对码",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-
-        item {
-            BotSettingsCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("高级设置", style = MaterialTheme.typography.titleMedium)
-                    TextButton(onClick = { advancedExpanded = !advancedExpanded }) {
-                        Text(if (advancedExpanded) "收起" else "展开")
-                    }
-                }
-
-                if (advancedExpanded) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text("后台保活方式", style = MaterialTheme.typography.labelLarge)
-                        HelpTooltipButton(
-                            "随无障碍服务（默认）：无常驻通知，需保持无障碍已开启。\n" +
-                                "独立前台服务：显示静音常驻通知独立保活，不依赖无障碍，锁屏更稳。",
-                        )
-                    }
-                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                        val options = listOf(
-                            QqBotKeepAliveMode.ACCESSIBILITY_SERVICE to "随无障碍服务",
-                            QqBotKeepAliveMode.FOREGROUND_SERVICE to "独立前台服务",
-                        )
-                        options.forEachIndexed { index, (mode, label) ->
-                            SegmentedButton(
-                                selected = keepAliveMode == mode,
-                                onClick = {
-                                    keepAliveMode = mode
-                                    persistAndApply(enabled, showSavedToast = false)
-                                },
-                                shape = SegmentedButtonDefaults.itemShape(index, options.size),
-                            ) {
-                                Text(label)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            state.packs.forEach { pack ->
+                                FilterChip(
+                                    selected = settings.defaultPackage == pack.name,
+                                    onClick = {
+                                        activeDialog = QqBotBasicDialog.NONE
+                                        persist(settings.copy(defaultPackage = pack.name))
+                                    },
+                                    label = { Text(pack.name) },
+                                )
                             }
                         }
                     }
-
-                    if (keepAliveMode == QqBotKeepAliveMode.FOREGROUND_SERVICE) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text("开机自动启动前台服务", style = MaterialTheme.typography.bodyMedium)
-                            Switch(
-                                checked = autoStartOnBoot,
-                                onCheckedChange = { checked ->
-                                    autoStartOnBoot = checked
-                                    persistAndApply(enabled, showSavedToast = false)
-                                },
-                            )
-                        }
-                    }
-
-                    OutlinedTextField(
-                        value = allowedOpenids,
-                        onValueChange = { allowedOpenids = it },
-                        label = { Text("手动白名单 user_openid（可选，逗号分隔）") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = debounceSeconds,
-                        onValueChange = { input -> if (input.all(Char::isDigit)) debounceSeconds = input },
-                        label = { Text("无感防抖秒数（0 为立即同步）") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = commitMessage,
-                        onValueChange = { commitMessage = it },
-                        label = { Text("Git 提交说明") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text("消息回复模板", style = MaterialTheme.typography.labelLarge)
-                        HelpTooltipButton(
-                            "任意一项留空即跳过该阶段发送。\n" +
-                                "可用占位符：<package>、<count>、<duplicate_count>、<filename>、<commit>、<error>。",
-                        )
-                    }
-                    OutlinedTextField(
-                        value = msgOnAdded,
-                        onValueChange = { msgOnAdded = it },
-                        label = { Text("本地添加完成回复（默认留空）") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = msgOnPushed,
-                        onValueChange = { msgOnPushed = it },
-                        label = { Text("Git Push 完成回复") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = msgOnDuplicate,
-                        onValueChange = { msgOnDuplicate = it },
-                        label = { Text("重复表情提示") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = msgUnsupported,
-                        onValueChange = { msgUnsupported = it },
-                        label = { Text("不支持消息提示") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = msgOnError,
-                        onValueChange = { msgOnError = it },
-                        label = { Text("失败提示") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = msgPairingSuccess,
-                        onValueChange = { msgPairingSuccess = it },
-                        label = { Text("配对成功回复") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
                 }
-            }
-        }
+            },
+            confirmButton = {
+                TextButton(onClick = { activeDialog = QqBotBasicDialog.NONE }) { Text("关闭") }
+            },
+        )
 
-        item {
-            Button(
-                onClick = { persistAndApply(enabled, showSavedToast = true) },
-                modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
-            ) {
-                Text("保存配置")
-            }
-        }
+        QqBotBasicDialog.CONFIRM_UNBIND -> AlertDialog(
+            onDismissRequest = { activeDialog = QqBotBasicDialog.NONE },
+            title = { Text("解除私聊绑定") },
+            text = { Text("解除后当前绑定账号将无法继续触发收录，重启机器人会生成新的配对码。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        activeDialog = QqBotBasicDialog.NONE
+                        settingsStore.savePairedUserOpenid(null)
+                        pairedOpenid = null
+                        QqBotRuntime.reconcile(context)
+                        Toast.makeText(context, "已解除绑定", Toast.LENGTH_SHORT).show()
+                    },
+                ) { Text("解除绑定", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { activeDialog = QqBotBasicDialog.NONE }) { Text("取消") }
+            },
+        )
+
+        QqBotBasicDialog.NONE -> Unit
     }
 }
 
 @Composable
-private fun BotSettingsCard(content: @Composable ColumnScope.() -> Unit) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+fun QqBotAdvancedSettingsScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val settingsStore = remember(context) { QqBotSettingsStore(context) }
+    var settings by remember { mutableStateOf(settingsStore.load()) }
+    var activeDialog by remember { mutableStateOf(QqBotAdvancedDialog.NONE) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) {
+        QqBotRuntime.reconcile(context)
+    }
+
+    fun persist(updated: QqBotSettings) {
+        settingsStore.save(updated)
+        settings = settingsStore.load()
+        if (
+            updated.enabled &&
+            updated.keepAliveMode == QqBotKeepAliveMode.FOREGROUND_SERVICE &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
         ) {
-            content()
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else if (updated.enabled) {
+            QqBotRuntime.reconcile(context)
         }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item { SettingsTopBar(title = "机器人高级设置", onBack = onBack) }
+
+        item {
+            SettingsGroup("后台保活") {
+                val modeLabel = if (settings.keepAliveMode == QqBotKeepAliveMode.FOREGROUND_SERVICE) {
+                    "独立前台服务"
+                } else {
+                    "随无障碍服务"
+                }
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Shield,
+                    title = "后台保活方式",
+                    subtitle = modeLabel,
+                    tooltip = "随无障碍服务（默认）：无常驻通知，需保持无障碍已开启。\n" +
+                        "独立前台服务：显示静音常驻通知独立保活，不依赖无障碍，锁屏更稳。",
+                    onClick = { activeDialog = QqBotAdvancedDialog.KEEP_ALIVE_MODE },
+                )
+                if (settings.keepAliveMode == QqBotKeepAliveMode.FOREGROUND_SERVICE) {
+                    SettingsGroupDivider()
+                    SettingsSwitchRow(
+                        icon = SettingsIcons.Sync,
+                        title = "开机自动启动前台服务",
+                        subtitle = "设备重启后自动恢复机器人连接",
+                        checked = settings.autoStartOnBoot,
+                        onCheckedChange = { checked ->
+                            persist(settings.copy(autoStartOnBoot = checked))
+                        },
+                    )
+                }
+            }
+        }
+
+        item {
+            SettingsGroup("同步与授权") {
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Person,
+                    title = "手动白名单 user_openid",
+                    subtitle = settings.allowedUserOpenids.ifBlank { "未配置（默认使用私聊配对）" },
+                    onClick = { activeDialog = QqBotAdvancedDialog.ALLOWED_OPENIDS },
+                )
+                SettingsGroupDivider()
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Clock,
+                    title = "无感防抖秒数",
+                    subtitle = if (settings.pushDebounceSeconds == 0) {
+                        "立即同步"
+                    } else {
+                        "${settings.pushDebounceSeconds} 秒"
+                    },
+                    onClick = { activeDialog = QqBotAdvancedDialog.DEBOUNCE_SECONDS },
+                )
+                SettingsGroupDivider()
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Commit,
+                    title = "Git 提交说明",
+                    subtitle = settings.commitMessage.ifBlank { "更新表情" },
+                    onClick = { activeDialog = QqBotAdvancedDialog.COMMIT_MESSAGE },
+                )
+            }
+        }
+
+        item {
+            SettingsGroup("消息回复模板") {
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Chat,
+                    title = "本地添加完成回复",
+                    subtitle = templateSubtitle(settings.msgOnAdded),
+                    tooltip = TEMPLATE_HELPER_TEXT,
+                    onClick = { activeDialog = QqBotAdvancedDialog.MSG_ON_ADDED },
+                )
+                SettingsGroupDivider()
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Chat,
+                    title = "Git Push 完成回复",
+                    subtitle = templateSubtitle(settings.msgOnPushed),
+                    onClick = { activeDialog = QqBotAdvancedDialog.MSG_ON_PUSHED },
+                )
+                SettingsGroupDivider()
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Chat,
+                    title = "重复表情提示",
+                    subtitle = templateSubtitle(settings.msgOnDuplicate),
+                    onClick = { activeDialog = QqBotAdvancedDialog.MSG_ON_DUPLICATE },
+                )
+                SettingsGroupDivider()
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Chat,
+                    title = "不支持消息提示",
+                    subtitle = templateSubtitle(settings.msgUnsupported),
+                    onClick = { activeDialog = QqBotAdvancedDialog.MSG_UNSUPPORTED },
+                )
+                SettingsGroupDivider()
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Chat,
+                    title = "失败提示",
+                    subtitle = templateSubtitle(settings.msgOnError),
+                    onClick = { activeDialog = QqBotAdvancedDialog.MSG_ON_ERROR },
+                )
+                SettingsGroupDivider()
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Chat,
+                    title = "配对成功回复",
+                    subtitle = templateSubtitle(settings.msgPairingSuccess),
+                    onClick = { activeDialog = QqBotAdvancedDialog.MSG_PAIRING_SUCCESS },
+                )
+            }
+        }
+    }
+
+    when (activeDialog) {
+        QqBotAdvancedDialog.KEEP_ALIVE_MODE -> SettingsSingleChoiceDialog(
+            title = "后台保活方式",
+            options = listOf(
+                QqBotKeepAliveMode.ACCESSIBILITY_SERVICE to "随无障碍服务",
+                QqBotKeepAliveMode.FOREGROUND_SERVICE to "独立前台服务",
+            ),
+            selected = settings.keepAliveMode,
+            descriptions = mapOf(
+                QqBotKeepAliveMode.ACCESSIBILITY_SERVICE to "无常驻通知，依赖已开启的无障碍服务保活",
+                QqBotKeepAliveMode.FOREGROUND_SERVICE to "显示静音常驻通知，不依赖无障碍，锁屏更稳",
+            ),
+            onDismiss = { activeDialog = QqBotAdvancedDialog.NONE },
+            onSelect = { mode ->
+                activeDialog = QqBotAdvancedDialog.NONE
+                persist(settings.copy(keepAliveMode = mode))
+            },
+        )
+
+        QqBotAdvancedDialog.ALLOWED_OPENIDS -> SettingsTextInputDialog(
+            title = "手动白名单 user_openid",
+            initialValue = settings.allowedUserOpenids,
+            label = "多个 ID 用英文逗号分隔（留空使用私聊配对）",
+            onDismiss = { activeDialog = QqBotAdvancedDialog.NONE },
+            onConfirm = { raw ->
+                activeDialog = QqBotAdvancedDialog.NONE
+                persist(settings.copy(allowedUserOpenids = raw.trim()))
+            },
+        )
+
+        QqBotAdvancedDialog.DEBOUNCE_SECONDS -> SettingsTextInputDialog(
+            title = "无感防抖秒数",
+            initialValue = settings.pushDebounceSeconds.toString(),
+            label = "秒（0 为立即同步）",
+            keyboardType = KeyboardType.Number,
+            digitsOnly = true,
+            validate = { raw -> if (raw.toIntOrNull() == null) "请输入非负整数" else null },
+            onDismiss = { activeDialog = QqBotAdvancedDialog.NONE },
+            onConfirm = { raw ->
+                activeDialog = QqBotAdvancedDialog.NONE
+                persist(settings.copy(pushDebounceSeconds = raw.toInt()))
+            },
+        )
+
+        QqBotAdvancedDialog.COMMIT_MESSAGE -> SettingsTextInputDialog(
+            title = "Git 提交说明",
+            initialValue = settings.commitMessage,
+            label = "提交说明",
+            validate = { raw -> if (raw.isBlank()) "提交说明不能为空" else null },
+            onDismiss = { activeDialog = QqBotAdvancedDialog.NONE },
+            onConfirm = { raw ->
+                activeDialog = QqBotAdvancedDialog.NONE
+                persist(settings.copy(commitMessage = raw.trim()))
+            },
+        )
+
+        QqBotAdvancedDialog.MSG_ON_ADDED -> SettingsTextInputDialog(
+            title = "本地添加完成回复",
+            initialValue = settings.msgOnAdded,
+            label = "回复模板（留空跳过）",
+            helperText = TEMPLATE_HELPER_TEXT,
+            onDismiss = { activeDialog = QqBotAdvancedDialog.NONE },
+            onConfirm = { raw ->
+                activeDialog = QqBotAdvancedDialog.NONE
+                persist(settings.copy(msgOnAdded = raw))
+            },
+        )
+
+        QqBotAdvancedDialog.MSG_ON_PUSHED -> SettingsTextInputDialog(
+            title = "Git Push 完成回复",
+            initialValue = settings.msgOnPushed,
+            label = "回复模板（留空跳过）",
+            helperText = TEMPLATE_HELPER_TEXT,
+            onDismiss = { activeDialog = QqBotAdvancedDialog.NONE },
+            onConfirm = { raw ->
+                activeDialog = QqBotAdvancedDialog.NONE
+                persist(settings.copy(msgOnPushed = raw))
+            },
+        )
+
+        QqBotAdvancedDialog.MSG_ON_DUPLICATE -> SettingsTextInputDialog(
+            title = "重复表情提示",
+            initialValue = settings.msgOnDuplicate,
+            label = "回复模板（留空跳过）",
+            helperText = TEMPLATE_HELPER_TEXT,
+            onDismiss = { activeDialog = QqBotAdvancedDialog.NONE },
+            onConfirm = { raw ->
+                activeDialog = QqBotAdvancedDialog.NONE
+                persist(settings.copy(msgOnDuplicate = raw))
+            },
+        )
+
+        QqBotAdvancedDialog.MSG_UNSUPPORTED -> SettingsTextInputDialog(
+            title = "不支持消息提示",
+            initialValue = settings.msgUnsupported,
+            label = "回复模板（留空跳过）",
+            helperText = TEMPLATE_HELPER_TEXT,
+            onDismiss = { activeDialog = QqBotAdvancedDialog.NONE },
+            onConfirm = { raw ->
+                activeDialog = QqBotAdvancedDialog.NONE
+                persist(settings.copy(msgUnsupported = raw))
+            },
+        )
+
+        QqBotAdvancedDialog.MSG_ON_ERROR -> SettingsTextInputDialog(
+            title = "失败提示",
+            initialValue = settings.msgOnError,
+            label = "回复模板（留空跳过）",
+            helperText = TEMPLATE_HELPER_TEXT,
+            onDismiss = { activeDialog = QqBotAdvancedDialog.NONE },
+            onConfirm = { raw ->
+                activeDialog = QqBotAdvancedDialog.NONE
+                persist(settings.copy(msgOnError = raw))
+            },
+        )
+
+        QqBotAdvancedDialog.MSG_PAIRING_SUCCESS -> SettingsTextInputDialog(
+            title = "配对成功回复",
+            initialValue = settings.msgPairingSuccess,
+            label = "回复模板（留空跳过）",
+            helperText = TEMPLATE_HELPER_TEXT,
+            onDismiss = { activeDialog = QqBotAdvancedDialog.NONE },
+            onConfirm = { raw ->
+                activeDialog = QqBotAdvancedDialog.NONE
+                persist(settings.copy(msgPairingSuccess = raw))
+            },
+        )
+
+        QqBotAdvancedDialog.NONE -> Unit
     }
 }
 
@@ -560,7 +693,7 @@ internal fun HelpTooltipButton(text: String) {
     val tooltipState = rememberTooltipState(isPersistent = true)
     val scope = rememberCoroutineScope()
     TooltipBox(
-        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
         tooltip = {
             PlainTooltip { Text(text) }
         },
@@ -571,12 +704,15 @@ internal fun HelpTooltipButton(text: String) {
             shape = CircleShape,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             contentPadding = PaddingValues(0.dp),
-            modifier = Modifier.size(22.dp),
+            modifier = Modifier.size(20.dp),
         ) {
             Text("?", style = MaterialTheme.typography.labelSmall)
         }
     }
 }
+
+private fun templateSubtitle(template: String): String =
+    template.ifBlank { "已跳过（留空）" }
 
 private fun runtimeStatusText(enabled: Boolean, state: QqBotRuntimeState): String =
     when {

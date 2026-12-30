@@ -12,6 +12,8 @@ class KeystoreTokenStore(context: Context) {
         decryptErrorMessage = "无法解密 Git Token，请重新输入",
     )
 
+    fun hasToken(): Boolean = delegate.hasValue()
+
     fun read(): String? = delegate.read()
 
     fun save(token: String?) = delegate.save(token)

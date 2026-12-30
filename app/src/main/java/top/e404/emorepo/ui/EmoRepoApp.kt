@@ -31,7 +31,16 @@ data class PackRoute(val packName: String)
 data object SettingsRoute
 
 @Serializable
+data object QqIntegrationRoute
+
+@Serializable
+data object WechatIntegrationRoute
+
+@Serializable
 data object QqBotSettingsRoute
+
+@Serializable
+data object QqBotAdvancedRoute
 
 @Composable
 fun EmoRepoApp() {
@@ -76,12 +85,32 @@ fun EmoRepoApp() {
                     SettingsScreen(
                         state = state,
                         onBack = { navController.popBackStack() },
+                        onOpenQqIntegration = { navController.navigate(QqIntegrationRoute) },
+                        onOpenWechatIntegration = { navController.navigate(WechatIntegrationRoute) },
                         onOpenQqBotSettings = { navController.navigate(QqBotSettingsRoute) },
+                    )
+                }
+                composable<QqIntegrationRoute> {
+                    QqIntegrationSettingsScreen(
+                        state = state,
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+                composable<WechatIntegrationRoute> {
+                    WechatIntegrationSettingsScreen(
+                        state = state,
+                        onBack = { navController.popBackStack() },
                     )
                 }
                 composable<QqBotSettingsRoute> {
                     QqBotSettingsScreen(
                         state = state,
+                        onBack = { navController.popBackStack() },
+                        onOpenAdvanced = { navController.navigate(QqBotAdvancedRoute) },
+                    )
+                }
+                composable<QqBotAdvancedRoute> {
+                    QqBotAdvancedSettingsScreen(
                         onBack = { navController.popBackStack() },
                     )
                 }

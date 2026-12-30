@@ -4,20 +4,18 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -25,50 +23,65 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import java.text.DateFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import top.e404.emorepo.BuildConfig
+import top.e404.emorepo.config.DEFAULT_FLOATING_BALL_LABEL
+import top.e404.emorepo.config.FLOATING_BALL_LABEL_PRESETS
+import top.e404.emorepo.config.MAXIMUM_QQ_PANEL_COLUMNS
+import top.e404.emorepo.config.MINIMUM_QQ_PANEL_COLUMNS
 import top.e404.emorepo.config.MaintenancePhase
+import top.e404.emorepo.config.QqIntegrationMode
 import top.e404.emorepo.config.SyncPhase
+import top.e404.emorepo.config.WechatIntegrationMode
+import top.e404.emorepo.config.validateFloatingBallLabel
+import top.e404.emorepo.config.validated
 import top.e404.emorepo.diagnostics.TelemetryReporter
 import top.e404.emorepo.qqbot.QqBotKeepAliveMode
 import top.e404.emorepo.qqbot.QqBotRuntime
 import top.e404.emorepo.qqbot.QqBotRuntimePhase
 import top.e404.emorepo.qqbot.QqBotSettingsStore
+import top.e404.emorepo.security.KeystoreTokenStore
 import top.e404.emorepo.update.AppUpdatePhase
+
+private enum class ActiveSettingsDialog {
+    NONE,
+    BACKGROUND_INTERVAL,
+    COMMIT_MESSAGE,
+    AUTHOR_NAME,
+    AUTHOR_EMAIL,
+    GIT_TOKEN,
+    DEVICE_ID,
+    MAX_RECENT_RECORDS,
+    RECENT_SYNC_DELAY,
+    PANEL_COLUMNS,
+    FLOATING_BALL_LABEL,
+    APP_UPDATE,
+}
 
 @Composable
 fun SettingsScreen(
     state: EmoRepoState,
     onBack: () -> Unit,
+    onOpenQqIntegration: () -> Unit,
+    onOpenWechatIntegration: () -> Unit,
     onOpenQqBotSettings: () -> Unit,
 ) {
     val context = LocalContext.current
+    val tokenStore = remember(context) { KeystoreTokenStore(context) }
     val qqBotRuntimeState by QqBotRuntime.state.collectAsState()
     val qqBotEnabled = remember(qqBotRuntimeState) { QqBotSettingsStore(context).load().enabled }
     val current = state.settings
-    var authorName by remember(current) { mutableStateOf(current.authorName) }
-    var authorEmail by remember(current) { mutableStateOf(current.authorEmail) }
-    var deviceId by remember(current) { mutableStateOf(current.deviceId) }
-    var maximumRecords by remember(current) { mutableStateOf(current.recentMaximumRecords.toString()) }
-    var recentDelay by remember(current) { mutableStateOf(current.recentSyncDelayMinutes.toString()) }
-    var backgroundInterval by remember(current) {
-        mutableStateOf(current.backgroundSyncIntervalMinutes.toString())
-    }
-    var commitMessage by remember(current) { mutableStateOf(current.commitMessage) }
-    var qqPanelColumns by remember(current) { mutableStateOf(current.qqPanelColumns) }
-    var qqPanelPackScrubEnabled by remember(current) { mutableStateOf(current.qqPanelPackScrubEnabled) }
-    var newToken by remember { mutableStateOf("") }
+    var hasToken by remember { mutableStateOf(tokenStore.hasToken()) }
+    var activeDialog by remember { mutableStateOf(ActiveSettingsDialog.NONE) }
+
     val diagnosticExportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/zip"),
     ) { destination ->
@@ -83,6 +96,7 @@ fun SettingsScreen(
     LaunchedEffect(Unit) {
         state.refreshSyncStatus()
         state.refreshRepositoryStatus()
+        hasToken = tokenStore.hasToken()
     }
     LaunchedEffect(state.updateState.phase) {
         if (state.updateState.phase == AppUpdatePhase.READY_TO_INSTALL) {
@@ -98,153 +112,191 @@ fun SettingsScreen(
     }
 
     LazyColumn(
-        modifier = Modifier.padding(horizontal = 16.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        item { SettingsTopBar(title = "设置", onBack = onBack) }
+
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                OutlinedButton(onClick = onBack) { Text("返回") }
-                Text("软件设置", style = MaterialTheme.typography.titleLarge)
-            }
-        }
-        item {
-            SettingsCard("软件更新") {
-                Text("当前版本：${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）")
-                state.updateState.latestVersionName?.let { version -> Text("最新版本：$version") }
-                Text(state.updateState.message)
-                state.updateState.progressPercent?.let { progress -> Text("下载进度：$progress%") }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = state::checkForUpdate,
-                        enabled = state.updateState.phase !in setOf(
-                            AppUpdatePhase.CHECKING,
-                            AppUpdatePhase.DOWNLOADING,
-                        ),
-                    ) { Text(if (state.updateState.phase == AppUpdatePhase.CHECKING) "检查中" else "检查更新") }
-                    if (state.updateState.phase == AppUpdatePhase.AVAILABLE) {
-                        Button(
-                            onClick = state::downloadUpdate,
-                            enabled = state.updateState.downloadEnabled,
-                        ) { Text("下载并安装") }
+            SettingsGroup("仓库") {
+                val syncSubtitle = buildString {
+                    append(syncStatusText(state))
+                    state.syncStatus.lastSuccessTime?.let { time ->
+                        append(" · ")
+                        append(DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(time)))
                     }
-                    if (state.updateState.installEnabled) {
-                        Button(
-                            onClick = {
-                                state.requestUpdateInstall(context, installPermissionLauncher::launch)
-                            },
-                        ) { Text("安装更新") }
+                    state.syncStatus.lastError?.let { err ->
+                        append("\n")
+                        append(err)
                     }
                 }
-            }
-        }
-        item {
-            SettingsCard("仓库") {
-                Text(current.remoteUrl)
-                Text(syncStatusText(state), style = MaterialTheme.typography.bodyMedium)
-                state.syncStatus.lastSuccessTime?.let { time ->
-                    Text("最近成功：${DateFormat.getDateTimeInstance().format(Date(time))}")
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Sync,
+                    title = "立即同步",
+                    subtitle = syncSubtitle,
+                    subtitleIsError = state.syncStatus.phase == SyncPhase.ERROR,
+                    enabled = !state.busy,
+                    showChevron = false,
+                    onClick = state::syncNow,
+                )
+                SettingsGroupDivider()
+                val storageSummary = state.repositoryStorage?.let { storage ->
+                    "工作区 ${formatBytes(storage.worktreeBytes)} · Git ${formatBytes(storage.gitBytes)} · " +
+                        if (storage.shallow) "浅历史" else "完整历史"
+                } ?: maintenanceStatusText(state)
+                val optimizeSubtitle = buildString {
+                    append(storageSummary)
+                    state.maintenanceStatus.message?.takeIf(String::isNotBlank)?.let { msg ->
+                        append("\n")
+                        append(msg)
+                    }
                 }
-                state.syncStatus.lastError?.let { Text("最近错误：$it", color = MaterialTheme.colorScheme.error) }
-                state.repositoryStorage?.let { storage ->
-                    Text(
-                        "工作区 ${formatBytes(storage.worktreeBytes)} · Git ${formatBytes(storage.gitBytes)} · " +
-                            if (storage.shallow) "浅历史" else "完整历史",
-                    )
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Storage,
+                    title = "空间优化",
+                    subtitle = optimizeSubtitle,
+                    enabled = !state.busy && state.maintenanceStatus.phase !in setOf(
+                        MaintenancePhase.QUEUED,
+                        MaintenancePhase.RUNNING,
+                    ),
+                    showChevron = false,
+                    onClick = state::optimizeRepository,
+                )
+                SettingsGroupDivider()
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Clock,
+                    title = "后台轮询间隔",
+                    subtitle = if (current.backgroundSyncIntervalMinutes == 0) {
+                        "已关闭"
+                    } else {
+                        "每 ${current.backgroundSyncIntervalMinutes} 分钟"
+                    },
+                    onClick = { activeDialog = ActiveSettingsDialog.BACKGROUND_INTERVAL },
+                )
+                SettingsGroupDivider()
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Commit,
+                    title = "默认提交说明",
+                    subtitle = current.commitMessage,
+                    onClick = { activeDialog = ActiveSettingsDialog.COMMIT_MESSAGE },
+                )
+            }
+        }
+
+        item {
+            SettingsGroup("Git 身份与凭据") {
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Person,
+                    title = "作者名",
+                    subtitle = current.authorName.ifBlank { "未设置" },
+                    onClick = { activeDialog = ActiveSettingsDialog.AUTHOR_NAME },
+                )
+                SettingsGroupDivider()
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Mail,
+                    title = "作者邮箱",
+                    subtitle = current.authorEmail.ifBlank { "未设置" },
+                    onClick = { activeDialog = ActiveSettingsDialog.AUTHOR_EMAIL },
+                )
+                SettingsGroupDivider()
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Key,
+                    title = "访问凭据（Token）",
+                    subtitle = if (hasToken) "已加密保存（点击更新或清除）" else "未配置（公开只读可留空）",
+                    onClick = { activeDialog = ActiveSettingsDialog.GIT_TOKEN },
+                )
+            }
+        }
+
+        item {
+            SettingsGroup("使用记录") {
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Device,
+                    title = "设备 ID",
+                    subtitle = current.deviceId,
+                    onClick = { activeDialog = ActiveSettingsDialog.DEVICE_ID },
+                )
+                SettingsGroupDivider()
+                SettingsNavigationRow(
+                    icon = SettingsIcons.History,
+                    title = "最大保留条数",
+                    subtitle = if (current.recentMaximumRecords == 0) {
+                        "不记录"
+                    } else {
+                        "最多 ${current.recentMaximumRecords} 条"
+                    },
+                    onClick = { activeDialog = ActiveSettingsDialog.MAX_RECENT_RECORDS },
+                )
+                SettingsGroupDivider()
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Clock,
+                    title = "同步延迟",
+                    subtitle = if (current.recentSyncDelayMinutes == 0) {
+                        "立即同步"
+                    } else {
+                        "${current.recentSyncDelayMinutes} 分钟"
+                    },
+                    onClick = { activeDialog = ActiveSettingsDialog.RECENT_SYNC_DELAY },
+                )
+            }
+        }
+
+        item {
+            SettingsGroup("表情面板与接入") {
+                val qqSummary = if (current.qqIntegrationMode == QqIntegrationMode.ACCESSIBILITY) {
+                    "${qqModeLabel(current.qqIntegrationMode)} · ${triggerModeLabel(current.qqOverlayTriggerMode)}"
+                } else {
+                    qqModeLabel(current.qqIntegrationMode)
                 }
-                Text(maintenanceStatusText(state), style = MaterialTheme.typography.bodyMedium)
-                state.maintenanceStatus.lastRunTime?.let { time ->
-                    Text("最近优化：${DateFormat.getDateTimeInstance().format(Date(time))}")
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Chat,
+                    title = "QQ 接入",
+                    subtitle = qqSummary,
+                    onClick = onOpenQqIntegration,
+                )
+                SettingsGroupDivider()
+                val wechatSummary = if (current.wechatIntegrationMode == WechatIntegrationMode.ACCESSIBILITY) {
+                    "${wechatModeLabel(current.wechatIntegrationMode)} · ${triggerModeLabel(current.wechatOverlayTriggerMode)}"
+                } else {
+                    wechatModeLabel(current.wechatIntegrationMode)
                 }
-                val beforeBytes = state.maintenanceStatus.beforeBytes
-                val afterBytes = state.maintenanceStatus.afterBytes
-                if (beforeBytes != null && afterBytes != null) {
-                    Text("空间变化：${formatBytes(beforeBytes)} → ${formatBytes(afterBytes)}")
-                }
-                state.maintenanceStatus.message?.let { Text(it) }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = state::syncNow, enabled = !state.busy) { Text("立即同步") }
-                    OutlinedButton(
-                        onClick = state::optimizeRepository,
-                        enabled = !state.busy && state.maintenanceStatus.phase !in setOf(
-                            MaintenancePhase.QUEUED,
-                            MaintenancePhase.RUNNING,
-                        ),
-                    ) { Text("立即优化仓库") }
-                }
-            }
-        }
-        item {
-            SettingsCard("Git 身份") {
-                OutlinedTextField(
-                    value = authorName,
-                    onValueChange = { authorName = it },
-                    label = { Text("作者名") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Chat,
+                    title = "微信接入",
+                    subtitle = wechatSummary,
+                    onClick = onOpenWechatIntegration,
                 )
-                OutlinedTextField(
-                    value = authorEmail,
-                    onValueChange = { authorEmail = it },
-                    label = { Text("作者邮箱") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                    modifier = Modifier.fillMaxWidth(),
+                SettingsGroupDivider()
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Grid,
+                    title = "表情面板列数",
+                    subtitle = "每行 ${current.qqPanelColumns} 列（QQ 与悬浮窗共用）",
+                    onClick = { activeDialog = ActiveSettingsDialog.PANEL_COLUMNS },
+                )
+                SettingsGroupDivider()
+                SettingsSwitchRow(
+                    icon = SettingsIcons.Scrub,
+                    title = "底栏拖动快选表情包",
+                    tooltip = "开启后在底栏按住左右拖动，可按单手紧凑区间快速定位全部表情包（含折叠区，折叠包带灰色遮罩），伴随悬浮放大与振动反馈。",
+                    checked = current.qqPanelPackScrubEnabled,
+                    onCheckedChange = { checked ->
+                        state.updatePanelSettings(current.qqPanelColumns, checked)
+                    },
+                )
+                SettingsGroupDivider()
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Bubble,
+                    title = "悬浮球显示图标",
+                    subtitle = current.floatingBallLabel,
+                    onClick = { activeDialog = ActiveSettingsDialog.FLOATING_BALL_LABEL },
                 )
             }
         }
+
         item {
-            SettingsCard("同步") {
-                NumberField(backgroundInterval, { backgroundInterval = it }, "后台轮询间隔（分钟，0 为关闭）")
-                NumberField(recentDelay, { recentDelay = it }, "使用记录同步延迟（分钟）")
-                OutlinedTextField(
-                    value = commitMessage,
-                    onValueChange = { commitMessage = it },
-                    label = { Text("提交信息") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
-        item {
-            SettingsCard("使用记录") {
-                OutlinedTextField(
-                    value = deviceId,
-                    onValueChange = { deviceId = it },
-                    label = { Text("设备 ID") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                NumberField(maximumRecords, { maximumRecords = it }, "本设备最大记录数")
-            }
-        }
-        item {
-            SettingsCard("应用接入与悬浮窗") {
-                Text(
-                    "无 Root / LSPosed 环境或使用微信时可开启无障碍悬浮窗；以下选项切换后立即生效。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                AppIntegrationSection(
-                    qqIntegrationMode = current.qqIntegrationMode,
-                    wechatIntegrationMode = current.wechatIntegrationMode,
-                    qqOverlayTriggerMode = current.qqOverlayTriggerMode,
-                    wechatOverlayTriggerMode = current.wechatOverlayTriggerMode,
-                    qqStaticToGif = current.qqAccessibilityStaticToGif,
-                    wechatStaticToGif = current.wechatAccessibilityStaticToGif,
-                    floatingBallLabel = current.floatingBallLabel,
-                    onUpdate = state::updateIntegrationSettings,
-                    onStaticToGifChange = state::updateStaticToGifSettings,
-                    onFloatingBallLabelChange = state::updateFloatingBallLabel,
-                )
-            }
-        }
-        item {
-            SettingsCard("QQ 官方机器人收录") {
-                val statusLabel = when {
+            SettingsGroup("扩展") {
+                val botStatus = when {
                     !qqBotEnabled -> "已关闭"
                     qqBotRuntimeState.phase == QqBotRuntimePhase.RUNNING -> buildString {
                         append("运行中")
@@ -263,172 +315,328 @@ fun SettingsScreen(
                         qqBotRuntimeState.lastError ?: "连接异常"
                     else -> "已开启"
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(statusLabel, style = MaterialTheme.typography.bodyMedium)
-                    OutlinedButton(onClick = onOpenQqBotSettings) { Text("配置") }
-                }
-            }
-        }
-        item {
-            SettingsCard("表情面板") {
-                Text("每行 $qqPanelColumns 个表情")
-                Slider(
-                    value = qqPanelColumns.toFloat(),
-                    onValueChange = { qqPanelColumns = it.roundToInt() },
-                    valueRange = 3f..8f,
-                    steps = 4,
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Bot,
+                    title = "QQ 官方机器人收录",
+                    subtitle = botStatus,
+                    subtitleIsError = qqBotEnabled && qqBotRuntimeState.phase == QqBotRuntimePhase.ERROR,
+                    onClick = onOpenQqBotSettings,
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        modifier = Modifier.weight(1f).padding(end = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text("底栏拖动快选表情包", style = MaterialTheme.typography.bodyLarge)
-                        HelpTooltipButton(
-                            "开启后在底部表情包栏按住左右拖动，可按从左到右相对位置快速切换全部表情包（含折叠区，折叠包带灰色遮罩），伴随缩放动效与振动反馈。",
-                        )
-                    }
-                    Switch(
-                        checked = qqPanelPackScrubEnabled,
-                        onCheckedChange = { qqPanelPackScrubEnabled = it },
-                    )
-                }
-                Text("同时作用于 QQ LSPosed 面板与无障碍悬浮窗面板。")
             }
         }
+
         item {
-            Button(
-                onClick = {
-                    state.updateSettings(
-                        current.copy(
-                            authorName = authorName,
-                            authorEmail = authorEmail,
-                            deviceId = deviceId,
-                            recentMaximumRecords = maximumRecords.toIntOrNull() ?: -1,
-                            recentSyncDelayMinutes = recentDelay.toIntOrNull() ?: -1,
-                            backgroundSyncIntervalMinutes = backgroundInterval.toIntOrNull() ?: -1,
-                            commitMessage = commitMessage,
-                            qqPanelColumns = qqPanelColumns,
-                            qqPanelPackScrubEnabled = qqPanelPackScrubEnabled,
-                        ),
-                    )
-                },
-                enabled = !state.busy,
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("保存设置") }
-        }
-        item {
-            SettingsCard("凭据") {
-                Text("现有 Token 不会回显。输入新 Token 后替换；公开仓库可清除。")
-                OutlinedTextField(
-                    value = newToken,
-                    onValueChange = { newToken = it },
-                    label = { Text("新 Token") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = { state.updateToken(newToken); newToken = "" },
-                        enabled = newToken.isNotBlank() && !state.busy,
-                    ) { Text("更新 Token") }
-                    OutlinedButton(onClick = { state.updateToken(null) }, enabled = !state.busy) {
-                        Text("清除 Token")
-                    }
-                }
-            }
-        }
-        item {
-            SettingsCard("诊断") {
+            SettingsGroup("系统") {
                 if (TelemetryReporter.isConfigured()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f).padding(end = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Text("自动上报诊断与调试数据", style = MaterialTheme.typography.bodyLarge)
-                            Text(
-                                "仅上报脱敏后的设备参数、各阶段耗时与完整错误栈，不含聊天内容、Token、图片或截屏。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(
-                            checked = current.telemetryEnabled,
-                            onCheckedChange = state::updateTelemetryEnabled,
-                        )
-                    }
+                    SettingsSwitchRow(
+                        icon = SettingsIcons.Diagnostic,
+                        title = "自动上报诊断数据",
+                        subtitle = "仅含脱敏耗时与错误栈，不含聊天内容与凭据",
+                        checked = current.telemetryEnabled,
+                        onCheckedChange = state::updateTelemetryEnabled,
+                    )
+                    SettingsGroupDivider()
                 }
-                Text(
-                    "也可手动导出脱敏后的本地应用、同步和 QQ Hook 日志 ZIP。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OutlinedButton(
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Folder,
+                    title = "导出诊断日志",
+                    subtitle = "导出脱敏本地应用、同步与 Hook 日志 ZIP",
+                    enabled = !state.busy,
                     onClick = {
                         val time = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
                         diagnosticExportLauncher.launch("EmoRepo-diagnostics-$time.zip")
                     },
-                    enabled = !state.busy,
-                ) { Text("导出诊断日志") }
+                )
+                SettingsGroupDivider()
+                val updateSubtitle = buildString {
+                    append("v${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）")
+                    state.updateState.latestVersionName?.let { latest ->
+                        append(" · 最新 $latest")
+                    }
+                }
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Update,
+                    title = "软件更新",
+                    subtitle = updateSubtitle,
+                    onClick = { activeDialog = ActiveSettingsDialog.APP_UPDATE },
+                )
             }
         }
     }
-}
 
-@Composable
-private fun SettingsCard(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            content()
-        }
+    when (activeDialog) {
+        ActiveSettingsDialog.BACKGROUND_INTERVAL -> SettingsTextInputDialog(
+            title = "后台轮询间隔",
+            initialValue = current.backgroundSyncIntervalMinutes.toString(),
+            label = "分钟（0 为关闭，开启至少 15）",
+            keyboardType = KeyboardType.Number,
+            digitsOnly = true,
+            validate = { raw ->
+                val v = raw.toIntOrNull()
+                runCatching { current.copy(backgroundSyncIntervalMinutes = v ?: -1).validated() }
+                    .exceptionOrNull()?.message
+            },
+            onDismiss = { activeDialog = ActiveSettingsDialog.NONE },
+            onConfirm = { raw ->
+                activeDialog = ActiveSettingsDialog.NONE
+                state.autoSaveSettings(current.copy(backgroundSyncIntervalMinutes = raw.toInt()))
+            },
+        )
+
+        ActiveSettingsDialog.COMMIT_MESSAGE -> SettingsTextInputDialog(
+            title = "默认提交说明",
+            initialValue = current.commitMessage,
+            label = "Git 提交说明",
+            validate = { raw ->
+                runCatching { current.copy(commitMessage = raw).validated() }.exceptionOrNull()?.message
+            },
+            onDismiss = { activeDialog = ActiveSettingsDialog.NONE },
+            onConfirm = { raw ->
+                activeDialog = ActiveSettingsDialog.NONE
+                state.autoSaveSettings(current.copy(commitMessage = raw))
+            },
+        )
+
+        ActiveSettingsDialog.AUTHOR_NAME -> SettingsTextInputDialog(
+            title = "Git 作者名",
+            initialValue = current.authorName,
+            label = "作者名",
+            validate = { raw ->
+                runCatching { current.copy(authorName = raw).validated() }.exceptionOrNull()?.message
+            },
+            onDismiss = { activeDialog = ActiveSettingsDialog.NONE },
+            onConfirm = { raw ->
+                activeDialog = ActiveSettingsDialog.NONE
+                state.autoSaveSettings(current.copy(authorName = raw))
+            },
+        )
+
+        ActiveSettingsDialog.AUTHOR_EMAIL -> SettingsTextInputDialog(
+            title = "Git 作者邮箱",
+            initialValue = current.authorEmail,
+            label = "作者邮箱",
+            keyboardType = KeyboardType.Email,
+            validate = { raw ->
+                runCatching { current.copy(authorEmail = raw).validated() }.exceptionOrNull()?.message
+            },
+            onDismiss = { activeDialog = ActiveSettingsDialog.NONE },
+            onConfirm = { raw ->
+                activeDialog = ActiveSettingsDialog.NONE
+                state.autoSaveSettings(current.copy(authorEmail = raw))
+            },
+        )
+
+        ActiveSettingsDialog.GIT_TOKEN -> SettingsTextInputDialog(
+            title = "访问凭据（Token）",
+            initialValue = "",
+            label = "输入新 Token",
+            helperText = "现有 Token 经 Android Keystore 加密存储且永不回显；留空请点清除。",
+            isPassword = true,
+            clearButtonLabel = if (hasToken) "清除" else null,
+            validate = { raw -> if (raw.isBlank()) "请输入新 Token，或点击「清除」移除现有凭据" else null },
+            onClear = {
+                activeDialog = ActiveSettingsDialog.NONE
+                state.updateToken(null)
+                hasToken = false
+            },
+            onDismiss = { activeDialog = ActiveSettingsDialog.NONE },
+            onConfirm = { raw ->
+                activeDialog = ActiveSettingsDialog.NONE
+                state.updateToken(raw)
+                hasToken = true
+            },
+        )
+
+        ActiveSettingsDialog.DEVICE_ID -> SettingsTextInputDialog(
+            title = "设备 ID",
+            initialValue = current.deviceId,
+            label = "设备 ID",
+            helperText = "用于区分各设备的最近使用记录文件，修改后自动合并并重命名。",
+            validate = { raw ->
+                runCatching { current.copy(deviceId = raw).validated() }.exceptionOrNull()?.message
+            },
+            onDismiss = { activeDialog = ActiveSettingsDialog.NONE },
+            onConfirm = { raw ->
+                activeDialog = ActiveSettingsDialog.NONE
+                state.autoSaveSettings(current.copy(deviceId = raw))
+            },
+        )
+
+        ActiveSettingsDialog.MAX_RECENT_RECORDS -> SettingsTextInputDialog(
+            title = "本设备最大保留条数",
+            initialValue = current.recentMaximumRecords.toString(),
+            label = "条数（0 表示不记录）",
+            keyboardType = KeyboardType.Number,
+            digitsOnly = true,
+            validate = { raw ->
+                val v = raw.toIntOrNull()
+                runCatching { current.copy(recentMaximumRecords = v ?: -1).validated() }
+                    .exceptionOrNull()?.message
+            },
+            onDismiss = { activeDialog = ActiveSettingsDialog.NONE },
+            onConfirm = { raw ->
+                activeDialog = ActiveSettingsDialog.NONE
+                state.autoSaveSettings(current.copy(recentMaximumRecords = raw.toInt()))
+            },
+        )
+
+        ActiveSettingsDialog.RECENT_SYNC_DELAY -> SettingsTextInputDialog(
+            title = "使用记录同步延迟",
+            initialValue = current.recentSyncDelayMinutes.toString(),
+            label = "分钟（0 为每次使用后立即同步）",
+            keyboardType = KeyboardType.Number,
+            digitsOnly = true,
+            validate = { raw ->
+                val v = raw.toIntOrNull()
+                runCatching { current.copy(recentSyncDelayMinutes = v ?: -1).validated() }
+                    .exceptionOrNull()?.message
+            },
+            onDismiss = { activeDialog = ActiveSettingsDialog.NONE },
+            onConfirm = { raw ->
+                activeDialog = ActiveSettingsDialog.NONE
+                state.autoSaveSettings(current.copy(recentSyncDelayMinutes = raw.toInt()))
+            },
+        )
+
+        ActiveSettingsDialog.PANEL_COLUMNS -> SettingsSingleChoiceDialog(
+            title = "表情面板列数",
+            options = (MINIMUM_QQ_PANEL_COLUMNS..MAXIMUM_QQ_PANEL_COLUMNS).map { col -> col to "每行 $col 列" },
+            selected = current.qqPanelColumns,
+            onDismiss = { activeDialog = ActiveSettingsDialog.NONE },
+            onSelect = { col ->
+                activeDialog = ActiveSettingsDialog.NONE
+                state.updatePanelSettings(col, current.qqPanelPackScrubEnabled)
+            },
+        )
+
+        ActiveSettingsDialog.FLOATING_BALL_LABEL -> FloatingBallLabelDialog(
+            initialLabel = current.floatingBallLabel,
+            onDismiss = { activeDialog = ActiveSettingsDialog.NONE },
+            onConfirm = { label ->
+                activeDialog = ActiveSettingsDialog.NONE
+                state.updateFloatingBallLabel(label)
+            },
+        )
+
+        ActiveSettingsDialog.APP_UPDATE -> AppUpdateDialog(
+            state = state,
+            onInstall = { state.requestUpdateInstall(context, installPermissionLauncher::launch) },
+            onDismiss = { activeDialog = ActiveSettingsDialog.NONE },
+        )
+
+        ActiveSettingsDialog.NONE -> Unit
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun NumberField(value: String, onValueChange: (String) -> Unit, label: String) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = { input -> if (input.all(Char::isDigit)) onValueChange(input) },
-        label = { Text(label) },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        modifier = Modifier.fillMaxWidth(),
+private fun FloatingBallLabelDialog(
+    initialLabel: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var input by remember(initialLabel) { mutableStateOf(initialLabel) }
+    val error = remember(input) {
+        runCatching { validateFloatingBallLabel(input) }.exceptionOrNull()?.message
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("悬浮球显示图标") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    FLOATING_BALL_LABEL_PRESETS.forEach { preset ->
+                        FilterChip(
+                            selected = input == preset,
+                            onClick = { input = preset },
+                            label = { Text(preset) },
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { input = it },
+                    label = { Text("自定义文字或 Emoji（1–2 个）") },
+                    singleLine = true,
+                    isError = error != null,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                error?.let { err ->
+                    Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = error == null,
+                onClick = { onConfirm(validateFloatingBallLabel(input)) },
+            ) { Text("确定") }
+        },
+        dismissButton = {
+            TextButton(onClick = { input = DEFAULT_FLOATING_BALL_LABEL }) { Text("恢复默认") }
+            TextButton(onClick = onDismiss) { Text("取消") }
+        },
+    )
+}
+
+@Composable
+private fun AppUpdateDialog(
+    state: EmoRepoState,
+    onInstall: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val update = state.updateState
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("软件更新") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("当前版本：${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）")
+                update.latestVersionName?.let { Text("最新版本：$it") }
+                Text(
+                    update.message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                update.progressPercent?.let { Text("下载进度：$it%") }
+            }
+        },
+        confirmButton = {
+            when {
+                update.installEnabled -> TextButton(onClick = onInstall) { Text("安装更新") }
+                update.phase == AppUpdatePhase.AVAILABLE -> TextButton(
+                    onClick = state::downloadUpdate,
+                    enabled = update.downloadEnabled,
+                ) { Text("下载并安装") }
+                else -> TextButton(
+                    onClick = state::checkForUpdate,
+                    enabled = update.phase !in setOf(AppUpdatePhase.CHECKING, AppUpdatePhase.DOWNLOADING),
+                ) { Text(if (update.phase == AppUpdatePhase.CHECKING) "检查中…" else "检查更新") }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("关闭") }
+        },
     )
 }
 
 private fun syncStatusText(state: EmoRepoState): String = when (state.syncStatus.phase) {
     SyncPhase.IDLE -> "尚未同步"
-    SyncPhase.RUNNING -> "正在同步"
+    SyncPhase.RUNNING -> "正在同步…"
     SyncPhase.SUCCESS -> "同步正常"
     SyncPhase.ERROR -> "同步失败"
 }
 
 private fun maintenanceStatusText(state: EmoRepoState): String = when (state.maintenanceStatus.phase) {
-    MaintenancePhase.IDLE -> "仓库尚未执行空间优化"
-    MaintenancePhase.QUEUED -> "仓库优化已排队"
-    MaintenancePhase.RUNNING -> "正在后台优化仓库"
-    MaintenancePhase.SUCCESS -> "最近仓库优化成功"
-    MaintenancePhase.SKIPPED -> "最近仓库优化无需执行"
-    MaintenancePhase.ERROR -> "最近仓库优化失败"
+    MaintenancePhase.IDLE -> "尚未执行空间优化"
+    MaintenancePhase.QUEUED -> "空间优化已排队"
+    MaintenancePhase.RUNNING -> "正在后台优化仓库…"
+    MaintenancePhase.SUCCESS -> "最近优化成功"
+    MaintenancePhase.SKIPPED -> "暂无需优化"
+    MaintenancePhase.ERROR -> "最近优化失败"
 }
 
 private fun formatBytes(bytes: Long): String {
