@@ -278,7 +278,7 @@ fun SettingsScreen(
                 SettingsSwitchRow(
                     icon = SettingsIcons.Scrub,
                     title = "底栏拖动快选表情包",
-                    tooltip = "开启后在底栏按住左右拖动，可按单手紧凑区间快速定位全部表情包（含折叠区，折叠包带灰色遮罩），伴随悬浮放大与振动反馈。",
+                    tooltip = "开启后移除原底部横滑栏，改为底部居中悬浮视差波浪预览条（设置按钮移至面板右上角）；轻点直接切换，按住拖动随距离连续波浪放大并带振动反馈。",
                     checked = current.qqPanelPackScrubEnabled,
                     onCheckedChange = { checked ->
                         state.updatePanelSettings(current.qqPanelColumns, checked)
