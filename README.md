@@ -130,6 +130,10 @@ Android 13 及以上对非应用商店安装的 APK 默认收紧受限权限。�
 
 设计文档、协议规范与需求追踪表见 [`docs/README.md`](docs/README.md)。
 
+## 致谢
+
+- 感谢 [@hvwyl](https://github.com/hvwyl/) 提供使用反馈和建议。
+
 ## 许可证
 
 [Apache License 2.0](LICENSE)
