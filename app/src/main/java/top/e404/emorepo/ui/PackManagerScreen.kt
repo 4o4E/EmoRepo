@@ -3,10 +3,16 @@ package top.e404.emorepo.ui
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -16,16 +22,21 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -37,24 +48,36 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyGridState
 import top.e404.emorepo.protocol.index.EmoticonRecord
 import top.e404.emorepo.repository.EmoticonPack
 import top.e404.emorepo.ui.selection.selectContinuousRange
 import top.e404.emorepo.ui.selection.toggleSelection
 
-private const val ADD_EMOTICON_KEY = "\u0000add-emoticon"
-
 @Composable
-fun PackManagerScreen(state: EmoRepoState, packName: String, onBack: () -> Unit) {
+fun PackManagerScreen(
+    state: EmoRepoState,
+    packName: String,
+    onBack: () -> Unit,
+    onOpenPreview: (ActivePreviewRequest) -> Unit,
+    showBackButton: Boolean = true,
+) {
     val pack = state.packs.firstOrNull { it.name == packName }
     if (pack == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("表情包不存在") }
@@ -69,7 +92,7 @@ fun PackManagerScreen(state: EmoRepoState, packName: String, onBack: () -> Unit)
     var deleteDialog by remember(packName) { mutableStateOf(false) }
     var choosingTarget by remember(packName) { mutableStateOf(false) }
     var pendingImport by remember { mutableStateOf<PendingImport?>(null) }
-    var previewPage by remember { mutableStateOf<Int?>(null) }
+    val itemRootBounds = remember(packName) { mutableStateMapOf<String, Rect>() }
     val selected = selectedNames.toSet()
     val recordsByMd5 = pack.records.associateBy { it.md5 }
     val displayedRecords = if (editing) draftOrder.mapNotNull(recordsByMd5::get) else pack.records
@@ -100,6 +123,7 @@ fun PackManagerScreen(state: EmoRepoState, packName: String, onBack: () -> Unit)
         records = displayedRecords,
         selected = selected,
         editing = editing,
+        showBackButton = showBackButton,
         onBack = { if (editing) cancelEditing() else onBack() },
         onEdit = ::enterEditing,
         onComplete = {
@@ -112,7 +136,27 @@ fun PackManagerScreen(state: EmoRepoState, packName: String, onBack: () -> Unit)
             )
         },
         onSelectionChange = { selectedNames = it.toList() },
-        onPreview = { record -> previewPage = pack.records.indexOfFirst { it.md5 == record.md5 } },
+        onItemBoundsChanged = { md5, rect -> itemRootBounds[md5] = rect },
+        onReorder = { fromMd5, toMd5 ->
+            val fromIdx = draftOrder.indexOf(fromMd5)
+            val toIdx = draftOrder.indexOf(toMd5)
+            if (fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx) {
+                draftOrder = movePackItem(draftOrder, fromIdx, toIdx)
+            }
+        },
+        onPreview = { record ->
+            val page = pack.records.indexOfFirst { it.md5 == record.md5 }
+            if (page >= 0) {
+                onOpenPreview(
+                    ActivePreviewRequest(
+                        packName = packName,
+                        records = pack.records,
+                        initialPage = page,
+                        sourceBoundsInRoot = { md5 -> itemRootBounds[md5] },
+                    ),
+                )
+            }
+        },
         onImport = { importLauncher.launch(arrayOf("image/*")) },
         onDelete = { deleteDialog = true },
         onMove = { choosingTarget = true },
@@ -127,18 +171,39 @@ fun PackManagerScreen(state: EmoRepoState, packName: String, onBack: () -> Unit)
             onDismissRequest = { choosingTarget = false },
             title = { Text("移动到") },
             text = {
-                LazyColumn {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     items(state.packs.filterNot { it.name == packName }, key = { it.name }) { target ->
-                        TextButton(
-                            modifier = Modifier.fillMaxWidth(),
-                            onClick = {
-                                val batch = draftOrder.filter { it in selected }
-                                moves = moves + (target.name to (batch + moves[target.name].orEmpty()))
-                                draftOrder = draftOrder.filterNot { it in selected }
-                                selectedNames = emptyList()
-                                choosingTarget = false
-                            },
-                        ) { Text(target.name) }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    val batch = draftOrder.filter { it in selected }
+                                    moves = moves + (target.name to (batch + moves[target.name].orEmpty()))
+                                    draftOrder = draftOrder.filterNot { it in selected }
+                                    selectedNames = emptyList()
+                                    choosingTarget = false
+                                }
+                                .padding(horizontal = 10.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = target.name,
+                                style = MaterialTheme.typography.bodyLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (target.collapsed) {
+                                Text(
+                                    text = "折叠",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(start = 8.dp),
+                                )
+                            }
+                        }
                     }
                 }
             },
@@ -148,14 +213,14 @@ fun PackManagerScreen(state: EmoRepoState, packName: String, onBack: () -> Unit)
     if (deleteDialog) {
         AlertDialog(
             onDismissRequest = { deleteDialog = false },
-            title = { Text("从编辑草稿删除 ${selected.size} 个表情？") },
+            title = { Text("从编辑草稿删除 ${selected.size} 张表情？") },
             text = { Text("点击右上角“完成”后才会删除原文件；返回将放弃本次删除。") },
             confirmButton = {
                 TextButton(onClick = {
                     deleteDialog = false
                     draftOrder = draftOrder.filterNot { it in selected }
                     selectedNames = emptyList()
-                }) { Text("删除") }
+                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClick = { deleteDialog = false }) { Text("取消") } },
         )
@@ -170,15 +235,6 @@ fun PackManagerScreen(state: EmoRepoState, packName: String, onBack: () -> Unit)
             onDismiss = { pendingImport = null },
         )
     }
-    previewPage?.let { page ->
-        FullScreenPreview(
-            state = state,
-            packName = packName,
-            records = pack.records,
-            initialPage = page,
-            onDismiss = { previewPage = null },
-        )
-    }
 }
 
 @Composable
@@ -188,18 +244,29 @@ private fun PackManager(
     records: List<EmoticonRecord>,
     selected: Set<String>,
     editing: Boolean,
+    showBackButton: Boolean,
     onBack: () -> Unit,
     onEdit: () -> Unit,
     onComplete: () -> Unit,
     onSelectionChange: (Set<String>) -> Unit,
+    onItemBoundsChanged: (md5: String, rootBounds: Rect) -> Unit,
+    onReorder: (fromMd5: String, toMd5: String) -> Unit,
     onPreview: (EmoticonRecord) -> Unit,
     onImport: () -> Unit,
     onDelete: () -> Unit,
     onMove: () -> Unit,
     onMoveToFront: () -> Unit,
 ) {
+    val haptics = LocalHapticFeedback.current
+    val gridState = rememberLazyGridState()
     val orderedIds = remember(records) { records.map { it.md5 } }
     val bounds = remember(pack.name) { mutableStateMapOf<String, Rect>() }
+
+    fun reportBounds(md5: String, coordinates: LayoutCoordinates) {
+        val rootRect = coordinates.boundsInRoot()
+        bounds[md5] = rootRect
+        onItemBoundsChanged(md5, rootRect)
+    }
     var dragStart by remember(pack.name) { mutableStateOf<Int?>(null) }
     var dragBase by remember(pack.name) { mutableStateOf(emptySet<String>()) }
 
@@ -228,126 +295,357 @@ private fun PackManager(
             }
     }
 
-    Column(Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(onClick = onBack) { Text("返回") }
-            Column(modifier = Modifier.weight(1f).padding(vertical = 6.dp)) {
-                Text(pack.name, style = MaterialTheme.typography.titleLarge)
-                Text(
-                    "共 ${pack.records.size} 个表情",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            TextButton(
-                onClick = if (editing) onComplete else onEdit,
-                enabled = !state.busy,
-            ) {
-                Text(if (editing) "完成" else "编辑")
-            }
-        }
-        if (editing) {
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        start = if (showBackButton || editing) 6.dp else 14.dp,
+                        end = 10.dp,
+                        top = 6.dp,
+                        bottom = 6.dp,
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("已选 ${selected.size}", modifier = Modifier.weight(1f))
-                TextButton(onClick = onMoveToFront, enabled = selected.isNotEmpty()) { Text("移动到开头") }
-                TextButton(onClick = onMove, enabled = selected.isNotEmpty() && state.packs.size > 1) { Text("移动到") }
-                TextButton(onClick = onDelete, enabled = selected.isNotEmpty()) { Text("删除") }
-            }
-        }
-        if (records.isEmpty() && !editing) {
-            Card(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-            ) {
+                if (showBackButton || editing) {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = if (editing) SettingsIcons.Close else SettingsIcons.Back,
+                            contentDescription = if (editing) "取消编辑" else "返回",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
                 Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
                 ) {
-                    Text("导入第一批表情", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "点击下方首格「+」从相册或文件多选图片和 GIF，确认后会自动保存并同步到 Git 仓库。",
+                        text = if (editing) "已选 ${selected.size} 张" else pack.name,
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = if (editing) "长按表情拖动排序，长按角标连续多选" else "共 ${pack.records.size} 张表情",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-            }
-        }
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(4),
-            contentPadding = PaddingValues(8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (!editing) {
-                item(key = ADD_EMOTICON_KEY) {
-                    Card(
-                        onClick = onImport,
-                        modifier = Modifier.fillMaxWidth().aspectRatio(1f),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-                    ) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text("＋", style = MaterialTheme.typography.displaySmall)
-                        }
-                    }
-                }
-            }
-            itemsIndexed(records, key = { _, record -> record.md5 }) { index, record ->
-                val isSelected = record.md5 in selected
-                Card(
-                    onClick = {
-                        if (editing) onSelectionChange(toggleSelection(selected, record.md5))
-                        else onPreview(record)
-                    },
-                    modifier = Modifier.onGloballyPositioned { coordinates ->
-                        bounds[record.md5] = coordinates.boundsInRoot()
-                    }.then(
-                        if (isSelected) {
-                            Modifier.border(
-                                width = 2.dp,
-                                color = MaterialTheme.colorScheme.primary,
-                                shape = MaterialTheme.shapes.medium,
-                            )
-                        } else Modifier,
-                    ),
-                    colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-                ) {
-                    Box(Modifier.fillMaxWidth().aspectRatio(1f)) {
-                        EmoticonPreview(
-                            file = state.repository.imageFile(pack.name, record.name),
-                            md5 = record.md5,
-                            ext = record.ext,
-                            targetSizePx = 256,
-                            contentDescription = record.name,
-                            modifier = Modifier.fillMaxSize(),
+                if (!editing) {
+                    IconButton(onClick = onImport, enabled = !state.busy) {
+                        Icon(
+                            imageVector = SettingsIcons.Plus,
+                            contentDescription = "导入表情",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(22.dp),
                         )
-                        if (editing) {
-                            DragSelectionCheckbox(
-                                checked = isSelected,
-                                onToggle = { onSelectionChange(toggleSelection(selected, record.md5)) },
-                                onDragStart = { rootPosition ->
-                                    dragStart = index
-                                    dragBase = selected
-                                    selectRange(indexAt(rootPosition) ?: index)
-                                },
-                                onDrag = { rootPosition -> indexAt(rootPosition)?.let(::selectRange) },
-                                onDragEnd = {
-                                    dragStart = null
-                                    dragBase = emptySet()
-                                },
-                                modifier = Modifier.align(Alignment.TopEnd),
+                    }
+                    IconButton(onClick = onEdit, enabled = !state.busy && records.isNotEmpty()) {
+                        Icon(
+                            imageVector = SettingsIcons.Edit,
+                            contentDescription = "进入编辑模式",
+                            tint = if (records.isNotEmpty()) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                            },
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                } else {
+                    Button(
+                        onClick = onComplete,
+                        enabled = !state.busy,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                    ) {
+                        Text("完成")
+                    }
+                }
+            }
+
+            if (records.isEmpty() && !editing) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            "导入第一批表情",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        )
+                        Text(
+                            "点击右上角「＋」从相册或文件多选图片和 GIF，确认后会自动保存并同步到 Git 仓库。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val adaptiveColumns = if (maxWidth < 460.dp) {
+                    4
+                } else {
+                    (maxWidth / 102.dp).toInt().coerceIn(4, 8)
+                }
+                if (!editing) {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(adaptiveColumns),
+                        state = gridState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        itemsIndexed(records, key = { _, record -> record.md5 }) { _, record ->
+                            EmoticonTileCard(
+                                packName = pack.name,
+                                record = record,
+                                state = state,
+                                editing = false,
+                                selected = false,
+                                isDragging = false,
+                                onClick = { onPreview(record) },
+                                onCoordinatesChanged = { reportBounds(record.md5, it) },
+                                onDragSelectStart = {},
+                                onDragSelectMove = {},
+                                onDragSelectEnd = {},
                             )
+                        }
+                    }
+                } else {
+                    val reorderState = rememberReorderableLazyGridState(gridState) { from, to ->
+                        val fromKey = from.key as? String
+                        val toKey = to.key as? String
+                        if (fromKey != null && toKey != null) onReorder(fromKey, toKey)
+                    }
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(adaptiveColumns),
+                        state = gridState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 92.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        itemsIndexed(records, key = { _, record -> record.md5 }) { index, record ->
+                            val isSelected = record.md5 in selected
+                            ReorderableItem(reorderState, key = record.md5) { isDragging ->
+                                val dragModifier = Modifier.longPressDraggableHandle(
+                                    onDragStarted = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
+                                    },
+                                    onDragStopped = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.GestureEnd)
+                                    },
+                                )
+                                EmoticonTileCard(
+                                    packName = pack.name,
+                                    record = record,
+                                    state = state,
+                                    editing = true,
+                                    selected = isSelected,
+                                    isDragging = isDragging,
+                                    dragModifier = dragModifier,
+                                    onClick = { onSelectionChange(toggleSelection(selected, record.md5)) },
+                                    onCoordinatesChanged = { reportBounds(record.md5, it) },
+                                    onDragSelectStart = { rootPosition ->
+                                        dragStart = index
+                                        dragBase = selected
+                                        selectRange(indexAt(rootPosition) ?: index)
+                                    },
+                                    onDragSelectMove = { rootPosition -> indexAt(rootPosition)?.let(::selectRange) },
+                                    onDragSelectEnd = {
+                                        dragStart = null
+                                        dragBase = emptySet()
+                                    },
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+
+        if (editing) {
+            PackEditBottomBar(
+                hasSelection = selected.isNotEmpty(),
+                canMove = selected.isNotEmpty() && state.packs.size > 1,
+                onMoveToFront = onMoveToFront,
+                onMove = onMove,
+                onDelete = onDelete,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun EmoticonTileCard(
+    packName: String,
+    record: EmoticonRecord,
+    state: EmoRepoState,
+    editing: Boolean,
+    selected: Boolean,
+    isDragging: Boolean,
+    onClick: () -> Unit,
+    onCoordinatesChanged: (LayoutCoordinates) -> Unit,
+    onDragSelectStart: (Offset) -> Unit,
+    onDragSelectMove: (Offset) -> Unit,
+    onDragSelectEnd: () -> Unit,
+    dragModifier: Modifier = Modifier,
+) {
+    val imageScale by animateFloatAsState(
+        targetValue = if (selected) 0.86f else 1f,
+        label = "emoticon-select-scale",
+    )
+    val elevation by animateDpAsState(
+        targetValue = if (isDragging) 10.dp else 0.dp,
+        label = "emoticon-drag-elevation",
+    )
+    val tileShape = RoundedCornerShape(12.dp)
+
+    Card(
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(1f)
+            .then(dragModifier)
+            .onGloballyPositioned(onCoordinatesChanged),
+        shape = tileShape,
+        colors = CardDefaults.cardColors(
+            containerColor = if (selected) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLow
+            },
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = elevation),
+        border = when {
+            isDragging -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+            selected -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+            else -> BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f))
+        },
+    ) {
+        Box(Modifier.fillMaxSize()) {
+            EmoticonPreview(
+                file = state.repository.imageFile(packName, record.name),
+                md5 = record.md5,
+                ext = record.ext,
+                targetSizePx = 256,
+                contentDescription = record.name,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .scale(imageScale),
+            )
+            if (editing) {
+                DragSelectionBadge(
+                    checked = selected,
+                    onDragStart = onDragSelectStart,
+                    onDrag = onDragSelectMove,
+                    onDragEnd = onDragSelectEnd,
+                    modifier = Modifier.align(Alignment.TopEnd),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PackEditBottomBar(
+    hasSelection: Boolean,
+    canMove: Boolean,
+    onMoveToFront: () -> Unit,
+    onMove: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 3.dp,
+        shadowElevation = 6.dp,
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BottomActionButton(
+                icon = SettingsIcons.PinTop,
+                label = "置顶",
+                enabled = hasSelection,
+                onClick = onMoveToFront,
+                modifier = Modifier.weight(1f),
+            )
+            BottomActionButton(
+                icon = SettingsIcons.Folder,
+                label = "移动到",
+                enabled = canMove,
+                onClick = onMove,
+                modifier = Modifier.weight(1f),
+            )
+            BottomActionButton(
+                icon = SettingsIcons.Trash,
+                label = "删除",
+                enabled = hasSelection,
+                destructive = true,
+                onClick = onDelete,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun BottomActionButton(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean,
+    destructive: Boolean = false,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val activeColor = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+    val contentColor = if (enabled) activeColor else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = contentColor,
+            modifier = Modifier.size(20.dp),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = contentColor,
+        )
     }
 }
 
@@ -355,9 +653,8 @@ internal fun moveSelectedToFront(order: List<String>, selected: Set<String>): Li
     order.filter(selected::contains) + order.filterNot(selected::contains)
 
 @Composable
-private fun DragSelectionCheckbox(
+private fun DragSelectionBadge(
     checked: Boolean,
-    onToggle: () -> Unit,
     onDragStart: (Offset) -> Unit,
     onDrag: (Offset) -> Unit,
     onDragEnd: () -> Unit,
@@ -368,9 +665,10 @@ private fun DragSelectionCheckbox(
     val currentDrag by rememberUpdatedState(onDrag)
     val currentDragEnd by rememberUpdatedState(onDragEnd)
 
+    // 不挂载独立 clickable/toggleable，轻点交由外层 Card 触发全卡波纹扩散；仅在长按后接管连续拖选。
     Box(
         modifier = modifier
-            .size(48.dp)
+            .size(44.dp)
             .onGloballyPositioned { coordinates = it }
             .pointerInput(Unit) {
                 detectDragGesturesAfterLongPress(
@@ -383,13 +681,32 @@ private fun DragSelectionCheckbox(
                     onDragCancel = currentDragEnd,
                 )
             }
-            .toggleable(
-                value = checked,
-                role = Role.Checkbox,
-                onValueChange = { onToggle() },
-            ),
-        contentAlignment = Alignment.Center,
+            .padding(6.dp),
+        contentAlignment = Alignment.TopEnd,
     ) {
-        Checkbox(checked = checked, onCheckedChange = null)
+        Box(
+            modifier = Modifier
+                .size(22.dp)
+                .clip(CircleShape)
+                .background(
+                    if (checked) MaterialTheme.colorScheme.primary
+                    else Color.Black.copy(alpha = 0.28f),
+                )
+                .border(
+                    width = 1.5.dp,
+                    color = if (checked) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.85f),
+                    shape = CircleShape,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (checked) {
+                Icon(
+                    imageVector = SettingsIcons.Check,
+                    contentDescription = "已选中",
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+        }
     }
 }

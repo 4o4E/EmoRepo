@@ -9,7 +9,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
-import androidx.core.content.edit
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -80,7 +79,6 @@ class EmoRepoState(
     private val tokenStore = KeystoreTokenStore(context)
     private val updateClient = GitHubUpdateClient()
     private val gitService: GitRepositoryService = JGitRepositoryService()
-    private val uiPreferences = context.getSharedPreferences("ui", Context.MODE_PRIVATE)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val repositoryChangeObserver = object : ContentObserver(mainHandler) {
         override fun onChange(selfChange: Boolean, uri: Uri?) {
@@ -102,12 +100,6 @@ class EmoRepoState(
     var maintenanceStatus by mutableStateOf(settingsStore.loadMaintenanceStatus())
         private set
     var repositoryStorage by mutableStateOf<RepositoryStorageStats?>(null)
-        private set
-    var packLayout by mutableStateOf(
-        runCatching {
-            PackLayout.valueOf(uiPreferences.getString("pack_layout", PackLayout.LIST.name).orEmpty())
-        }.getOrDefault(PackLayout.LIST),
-    )
         private set
     // 主线程只做目录级初判，真正的 JGit 校验在 reload 的 IO 调度器中完成。
     private var repositoryReady by mutableStateOf(
@@ -361,15 +353,36 @@ class EmoRepoState(
         }
     }
 
-    /** 表情面板列数与底栏拖动快选属于本地展示配置，修改后立即静默保存生效。 */
-    fun updatePanelSettings(columns: Int, packScrubEnabled: Boolean) {
+    /** 主页表情包网格列数属于本地展示配置，修改后立即静默保存生效。 */
+    fun updatePackListColumns(columns: Int) {
+        if (settings.packListColumns == columns) return
+        val updated = settings.copy(packListColumns = columns).validated()
+        settings = updated
+        scope.launch {
+            withContext(Dispatchers.IO) { settingsStore.save(updated) }
+            DiagnosticLogger.info(
+                "settings",
+                "pack_list_columns_saved",
+                fields = mapOf("columns" to columns),
+            )
+        }
+    }
+
+    /** 表情面板列数、底栏拖动快选及快选滑动条宽度属于本地展示配置，修改后立即静默保存生效。 */
+    fun updatePanelSettings(
+        columns: Int = settings.qqPanelColumns,
+        packScrubEnabled: Boolean = settings.qqPanelPackScrubEnabled,
+        scrubWidthPercent: Int = settings.qqPanelScrubWidthPercent,
+    ) {
         if (
             settings.qqPanelColumns == columns &&
-            settings.qqPanelPackScrubEnabled == packScrubEnabled
+            settings.qqPanelPackScrubEnabled == packScrubEnabled &&
+            settings.qqPanelScrubWidthPercent == scrubWidthPercent
         ) return
         val updated = settings.copy(
             qqPanelColumns = columns,
             qqPanelPackScrubEnabled = packScrubEnabled,
+            qqPanelScrubWidthPercent = scrubWidthPercent,
         ).validated()
         settings = updated
         scope.launch {
@@ -377,7 +390,11 @@ class EmoRepoState(
             DiagnosticLogger.info(
                 "settings",
                 "panel_settings_saved",
-                fields = mapOf("columns" to columns, "packScrubEnabled" to packScrubEnabled),
+                fields = mapOf(
+                    "columns" to columns,
+                    "scrubWidthPercent" to scrubWidthPercent,
+                    "packScrubEnabled" to packScrubEnabled,
+                ),
             )
         }
     }
@@ -705,11 +722,6 @@ class EmoRepoState(
             message = error.message ?: "无法打开系统安装器",
         )
         DiagnosticLogger.error("app_update", "install_launch_failed", error = error)
-    }
-
-    fun updatePackLayout(layout: PackLayout) {
-        packLayout = layout
-        uiPreferences.edit { putString("pack_layout", layout.name) }
     }
 
     fun reorderPacks(names: List<String>) {

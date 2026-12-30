@@ -4,12 +4,16 @@ package top.e404.emorepo.ui
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.drawable.Animatable
+import android.graphics.drawable.Drawable
 import android.os.Build
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -25,6 +29,10 @@ import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.graphics.scale
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import coil3.DrawableImage
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import coil3.request.CachePolicy
@@ -110,13 +118,17 @@ fun FilteredThumbnail(
     val cacheDirectory = remember(context.cacheDir) {
         File(context.cacheDir, THUMBNAIL_CACHE_DIRECTORY)
     }
+    val initialCached = remember(md5, targetSizePx) {
+        ThumbnailCache.peekMemory("$md5:$targetSizePx")
+            ?: if (targetSizePx > 256) ThumbnailCache.peekMemory("$md5:256") else null
+    }
     val image by produceState<ImageBitmap?>(
-        initialValue = null,
+        initialValue = initialCached,
         key1 = file.path,
         key2 = md5,
         key3 = targetSizePx,
     ) {
-        value = withContext(Dispatchers.IO) {
+        val loaded = withContext(Dispatchers.IO) {
             ThumbnailCache.load(
                 cacheDirectory = cacheDirectory,
                 file = file,
@@ -125,6 +137,7 @@ fun FilteredThumbnail(
                 targetSize = targetSizePx,
             )
         }
+        if (loaded != null) value = loaded
     }
     Box(
         modifier = modifier.background(Color.Transparent),
@@ -151,6 +164,7 @@ private fun AnimatedGifPreview(
     contentScale: ContentScale,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val request = remember(file.path, md5, targetSizePx) {
         ImageRequest.Builder(context)
             .data(file)
@@ -160,12 +174,38 @@ private fun AnimatedGifPreview(
             .build()
     }
     var animationReady by remember(file.path, md5, targetSizePx) { mutableStateOf(false) }
+    var activeDrawable by remember(file.path, md5, targetSizePx) { mutableStateOf<Drawable?>(null) }
+
+    // 仅监听页面 ON_RESUME（从导出选择器或后台返回），不因同窗口预览/抽屉切换打断其他 GIF 播放。
+    DisposableEffect(lifecycleOwner, activeDrawable) {
+        var paused = false
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> paused = true
+                Lifecycle.Event.ON_RESUME -> if (paused) {
+                    paused = false
+                    val drawable = activeDrawable
+                    val animatable = drawable as? Animatable
+                    if (drawable != null && animatable != null) {
+                        animatable.stop()
+                        animatable.start()
+                        drawable.invalidateSelf()
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     Box(modifier = modifier.background(Color.Transparent)) {
-        if (!animationReady && targetSizePx <= MAXIMUM_PLACEHOLDER_SIZE) {
+        if (!animationReady) {
+            val placeholderSize = minOf(targetSizePx, 256)
             FilteredThumbnail(
                 file = file,
                 md5 = md5,
-                targetSizePx = targetSizePx,
+                targetSizePx = placeholderSize,
                 contentDescription = contentDescription,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = contentScale,
@@ -176,7 +216,11 @@ private fun AnimatedGifPreview(
             contentDescription = contentDescription,
             contentScale = contentScale,
             modifier = Modifier.fillMaxSize(),
-            onState = { state -> animationReady = state is AsyncImagePainter.State.Success },
+            onState = { state ->
+                animationReady = state is AsyncImagePainter.State.Success
+                activeDrawable = (state as? AsyncImagePainter.State.Success)
+                    ?.let { (it.result.image as? DrawableImage)?.drawable }
+            },
         )
     }
 }
@@ -229,6 +273,9 @@ private object ThumbnailCache {
             }
         }
     }
+
+    @Synchronized
+    fun peekMemory(key: String): ImageBitmap? = entries[key]?.image
 
     @Synchronized
     private fun memoryEntry(key: String): ImageBitmap? = entries[key]?.image

@@ -31,6 +31,7 @@ data class SharedPanelSnapshot(
     val revision: Long,
     val packs: List<SharedPanelPack>,
     val packScrubEnabled: Boolean = false,
+    val scrubWidthPercent: Int = 80,
 )
 
 class PanelFileLease(

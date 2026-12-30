@@ -63,7 +63,13 @@ class SettingsStore(context: Context) {
             ),
             commitMessage = preferences.getString(KEY_COMMIT_MESSAGE, DEFAULT_COMMIT_MESSAGE)
                 ?: DEFAULT_COMMIT_MESSAGE,
+            packListColumns = preferences.getInt(KEY_PACK_LIST_COLUMNS, DEFAULT_PACK_LIST_COLUMNS)
+                .coerceIn(MINIMUM_PACK_LIST_COLUMNS, MAXIMUM_PACK_LIST_COLUMNS),
             qqPanelColumns = preferences.getInt(KEY_QQ_PANEL_COLUMNS, DEFAULT_QQ_PANEL_COLUMNS),
+            qqPanelScrubWidthPercent = preferences.getInt(
+                KEY_QQ_PANEL_SCRUB_WIDTH_PERCENT,
+                DEFAULT_QQ_PANEL_SCRUB_WIDTH_PERCENT,
+            ).coerceIn(MINIMUM_QQ_PANEL_SCRUB_WIDTH_PERCENT, MAXIMUM_QQ_PANEL_SCRUB_WIDTH_PERCENT),
             qqPanelPackScrubEnabled = preferences.getBoolean(KEY_QQ_PANEL_PACK_SCRUB_ENABLED, false),
             qqIntegrationMode = parseEnum(
                 preferences.getString(KEY_QQ_INTEGRATION_MODE, null),
@@ -102,7 +108,9 @@ class SettingsStore(context: Context) {
             putInt(KEY_RECENT_SYNC_DELAY_MINUTES, valid.recentSyncDelayMinutes)
             putInt(KEY_BACKGROUND_SYNC_INTERVAL_MINUTES, valid.backgroundSyncIntervalMinutes)
             putString(KEY_COMMIT_MESSAGE, valid.commitMessage)
+            putInt(KEY_PACK_LIST_COLUMNS, valid.packListColumns)
             putInt(KEY_QQ_PANEL_COLUMNS, valid.qqPanelColumns)
+            putInt(KEY_QQ_PANEL_SCRUB_WIDTH_PERCENT, valid.qqPanelScrubWidthPercent)
             putBoolean(KEY_QQ_PANEL_PACK_SCRUB_ENABLED, valid.qqPanelPackScrubEnabled)
             putString(KEY_QQ_INTEGRATION_MODE, valid.qqIntegrationMode.name)
             putString(KEY_WECHAT_INTEGRATION_MODE, valid.wechatIntegrationMode.name)
@@ -203,7 +211,9 @@ class SettingsStore(context: Context) {
         private const val KEY_RECENT_SYNC_DELAY_MINUTES = "recent_sync_delay_minutes"
         private const val KEY_BACKGROUND_SYNC_INTERVAL_MINUTES = "background_sync_interval_minutes"
         private const val KEY_COMMIT_MESSAGE = "commit_message"
+        private const val KEY_PACK_LIST_COLUMNS = "pack_list_columns"
         private const val KEY_QQ_PANEL_COLUMNS = "qq_panel_columns"
+        private const val KEY_QQ_PANEL_SCRUB_WIDTH_PERCENT = "qq_panel_scrub_width_percent"
         private const val KEY_QQ_PANEL_PACK_SCRUB_ENABLED = "qq_panel_pack_scrub_enabled"
         private const val KEY_QQ_INTEGRATION_MODE = "qq_integration_mode"
         private const val KEY_WECHAT_INTEGRATION_MODE = "wechat_integration_mode"

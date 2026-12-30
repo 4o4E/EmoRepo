@@ -36,7 +36,9 @@ data class AppSettings(
     val recentSyncDelayMinutes: Int = DEFAULT_RECENT_SYNC_DELAY_MINUTES,
     val backgroundSyncIntervalMinutes: Int = DEFAULT_BACKGROUND_SYNC_INTERVAL_MINUTES,
     val commitMessage: String = DEFAULT_COMMIT_MESSAGE,
+    val packListColumns: Int = DEFAULT_PACK_LIST_COLUMNS,
     val qqPanelColumns: Int = DEFAULT_QQ_PANEL_COLUMNS,
+    val qqPanelScrubWidthPercent: Int = DEFAULT_QQ_PANEL_SCRUB_WIDTH_PERCENT,
     val qqPanelPackScrubEnabled: Boolean = false,
     val qqIntegrationMode: QqIntegrationMode = QqIntegrationMode.LSPOSED,
     val wechatIntegrationMode: WechatIntegrationMode = WechatIntegrationMode.DISABLED,
@@ -100,8 +102,14 @@ fun AppSettings.validated(): AppSettings {
             backgroundSyncIntervalMinutes >= MINIMUM_BACKGROUND_SYNC_INTERVAL_MINUTES,
     ) { "后台同步间隔必须为 0 或至少 15 分钟" }
     require(commitMessage.isNotBlank()) { "提交信息不能为空" }
+    require(packListColumns in MINIMUM_PACK_LIST_COLUMNS..MAXIMUM_PACK_LIST_COLUMNS) {
+        "表情包列表每行数量必须为 2 到 6"
+    }
     require(qqPanelColumns in MINIMUM_QQ_PANEL_COLUMNS..MAXIMUM_QQ_PANEL_COLUMNS) {
         "QQ 面板每行表情数量必须为 3 到 8"
+    }
+    require(qqPanelScrubWidthPercent in MINIMUM_QQ_PANEL_SCRUB_WIDTH_PERCENT..MAXIMUM_QQ_PANEL_SCRUB_WIDTH_PERCENT) {
+        "底栏快选滑动条宽度比例必须为 50% 到 100%"
     }
     val normalizedLabel = validateFloatingBallLabel(floatingBallLabel)
     return copy(
@@ -174,9 +182,16 @@ const val DEFAULT_RECENT_SYNC_DELAY_MINUTES = 30
 const val DEFAULT_BACKGROUND_SYNC_INTERVAL_MINUTES = 30
 const val MINIMUM_BACKGROUND_SYNC_INTERVAL_MINUTES = 15
 const val DEFAULT_COMMIT_MESSAGE = "Update local emoticons"
+const val DEFAULT_PACK_LIST_COLUMNS = 3
+const val MINIMUM_PACK_LIST_COLUMNS = 2
+const val MAXIMUM_PACK_LIST_COLUMNS = 6
 const val DEFAULT_QQ_PANEL_COLUMNS = 4
 const val MINIMUM_QQ_PANEL_COLUMNS = 3
 const val MAXIMUM_QQ_PANEL_COLUMNS = 8
+const val DEFAULT_QQ_PANEL_SCRUB_WIDTH_PERCENT = 80
+const val MINIMUM_QQ_PANEL_SCRUB_WIDTH_PERCENT = 50
+const val MAXIMUM_QQ_PANEL_SCRUB_WIDTH_PERCENT = 100
+const val QQ_PANEL_SCRUB_WIDTH_STEP_PERCENT = 5
 const val DEFAULT_FLOATING_BALL_LABEL = "😀"
 const val MAXIMUM_FLOATING_BALL_LABEL_GRAPHEMES = 2
 val FLOATING_BALL_LABEL_PRESETS = listOf("😀", "😊", "🐱", "✨", "🔥", "表")

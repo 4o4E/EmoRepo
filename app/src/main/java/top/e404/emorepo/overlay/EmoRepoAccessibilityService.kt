@@ -177,13 +177,6 @@ class EmoRepoAccessibilityService : AccessibilityService() {
         panelOpenedFromTile = fromQuickTile
         floatingBall.hide()
 
-        val metrics = resources.displayMetrics
-        val maxDrawerWidth = if (metrics.widthPixels > metrics.heightPixels) {
-            (metrics.heightPixels * 0.92f).toInt()
-        } else {
-            null
-        }
-
         val backend = LocalPanelBackend(this) { item, file, _, dismissPanel ->
             handleItemSelection(targetPackage, item, file, dismissPanel)
         }
@@ -192,7 +185,6 @@ class EmoRepoAccessibilityService : AccessibilityService() {
             backend = backend,
             onRequestDismiss = { dismissPanel(restoreBall = true) },
             dimBackdrop = true,
-            maxDrawerWidthPx = maxDrawerWidth,
         )
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,

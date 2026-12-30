@@ -1,25 +1,44 @@
 package top.e404.emorepo.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import kotlinx.serialization.Serializable
+import top.e404.emorepo.protocol.index.EmoticonRecord
 
 @Serializable
 data object PackListRoute
@@ -42,10 +61,43 @@ data object QqBotSettingsRoute
 @Serializable
 data object QqBotAdvancedRoute
 
+private const val NAV_ANIMATION_DURATION_MS = 220
+private val WIDE_SCREEN_BREAKPOINT = 720.dp
+
+data class ActivePreviewRequest(
+    val packName: String,
+    val records: List<EmoticonRecord>,
+    val initialPage: Int,
+    val sourceBoundsInRoot: (md5: String) -> Rect?,
+)
+
+/**
+ * 安全返回：仅在栈内存在上一页且当前页处于 RESUMED 状态时才出栈，
+ * 防止转场动画期间快速连点返回把根路由弹空导致黑屏。
+ */
+private fun NavHostController.safePopBack() {
+    val canPop = previousBackStackEntry != null &&
+        currentBackStackEntry?.lifecycle?.currentState == Lifecycle.State.RESUMED
+    if (canPop) {
+        popBackStack()
+    }
+}
+
+/** 安全前进：避免快速连点向导航栈重复压入同一目标页。 */
+private fun <T : Any> NavHostController.safeNavigate(route: T) {
+    if (currentBackStackEntry?.lifecycle?.currentState != Lifecycle.State.RESUMED) return
+    navigate(route) {
+        launchSingleTop = true
+    }
+}
+
 @Composable
 fun EmoRepoApp() {
     val state = rememberEmoRepoState()
     val navController = rememberNavController()
+    var activePreview by remember { mutableStateOf<ActivePreviewRequest?>(null) }
+    var wideSelectedPack by rememberSaveable { mutableStateOf<String?>(null) }
+    var wideSettingsDetail by rememberSaveable { mutableStateOf(SettingsDetailPane.QQ_INTEGRATION) }
 
     LifecycleResumeEffect(state) {
         state.onForeground()
@@ -56,82 +108,241 @@ fun EmoRepoApp() {
         return
     }
 
+    val slideSpec = tween<androidx.compose.ui.unit.IntOffset>(
+        durationMillis = NAV_ANIMATION_DURATION_MS,
+        easing = FastOutSlowInEasing,
+    )
+
     Surface(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().safeDrawingPadding()) {
-            NavHost(
-                navController = navController,
-                startDestination = PackListRoute,
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                composable<PackListRoute> {
-                    PackListScreen(
-                        state = state,
-                        onOpenSettings = { navController.navigate(SettingsRoute) },
-                        onOpenPack = { packName ->
-                            state.preloadPack(packName)
-                            navController.navigate(PackRoute(packName))
-                        },
-                    )
+        Box(Modifier.fillMaxSize()) {
+            BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
+                val isWideScreen = maxWidth >= WIDE_SCREEN_BREAKPOINT
+                val homeLeftPaneWidth = (maxWidth * 0.38f).coerceIn(300.dp, 420.dp)
+                val settingsLeftPaneWidth = (maxWidth * 0.44f).coerceIn(340.dp, 460.dp)
+
+                NavHost(
+                    navController = navController,
+                    startDestination = PackListRoute,
+                    modifier = Modifier.fillMaxSize(),
+                    enterTransition = {
+                        slideInHorizontally(animationSpec = slideSpec) { fullWidth -> fullWidth }
+                    },
+                    exitTransition = {
+                        slideOutHorizontally(animationSpec = slideSpec) { fullWidth -> -fullWidth / 4 }
+                    },
+                    popEnterTransition = {
+                        slideInHorizontally(animationSpec = slideSpec) { fullWidth -> -fullWidth / 4 }
+                    },
+                    popExitTransition = {
+                        slideOutHorizontally(animationSpec = slideSpec) { fullWidth -> fullWidth }
+                    },
+                ) {
+                    composable<PackListRoute> {
+                        NavPageSurface {
+                            if (!isWideScreen) {
+                                PackListScreen(
+                                    state = state,
+                                    onOpenSettings = { navController.safeNavigate(SettingsRoute) },
+                                    onOpenPack = { packName ->
+                                        wideSelectedPack = packName
+                                        state.preloadPack(packName)
+                                        navController.safeNavigate(PackRoute(packName))
+                                    },
+                                )
+                            } else {
+                                val orderedPacks = remember(state.packs) {
+                                    orderPacksCollapsedLast(state.packs)
+                                }
+                                val resolvedPackName = wideSelectedPack
+                                    ?.takeIf { selected -> orderedPacks.any { it.name == selected } }
+                                    ?: orderedPacks.firstOrNull()?.name
+                                Row(Modifier.fillMaxSize()) {
+                                    Box(Modifier.width(homeLeftPaneWidth).fillMaxHeight()) {
+                                        PackListScreen(
+                                            state = state,
+                                            selectedPackName = resolvedPackName,
+                                            onOpenSettings = { navController.safeNavigate(SettingsRoute) },
+                                            onOpenPack = { packName ->
+                                                wideSelectedPack = packName
+                                                state.preloadPack(packName)
+                                            },
+                                        )
+                                    }
+                                    VerticalDivider(
+                                        thickness = 0.5.dp,
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                    )
+                                    Box(Modifier.weight(1f).fillMaxHeight()) {
+                                        if (resolvedPackName != null) {
+                                            PackManagerScreen(
+                                                state = state,
+                                                packName = resolvedPackName,
+                                                showBackButton = false,
+                                                onBack = {},
+                                                onOpenPreview = { request -> activePreview = request },
+                                            )
+                                        } else {
+                                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = "在左侧选择或新建表情包",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    composable<PackRoute> { entry ->
+                        val route = entry.toRoute<PackRoute>()
+                        NavPageSurface {
+                            PackManagerScreen(
+                                state = state,
+                                packName = route.packName,
+                                onBack = { navController.safePopBack() },
+                                onOpenPreview = { request -> activePreview = request },
+                            )
+                        }
+                    }
+                    composable<SettingsRoute> {
+                        NavPageSurface {
+                            if (!isWideScreen) {
+                                SettingsScreen(
+                                    state = state,
+                                    onBack = { navController.safePopBack() },
+                                    onOpenQqIntegration = { navController.safeNavigate(QqIntegrationRoute) },
+                                    onOpenWechatIntegration = { navController.safeNavigate(WechatIntegrationRoute) },
+                                    onOpenQqBotSettings = { navController.safeNavigate(QqBotSettingsRoute) },
+                                )
+                            } else {
+                                BackHandler(enabled = wideSettingsDetail == SettingsDetailPane.QQ_BOT_ADVANCED) {
+                                    wideSettingsDetail = SettingsDetailPane.QQ_BOT
+                                }
+                                Row(Modifier.fillMaxSize()) {
+                                    Box(Modifier.width(settingsLeftPaneWidth).fillMaxHeight()) {
+                                        SettingsScreen(
+                                            state = state,
+                                            selectedDetail = wideSettingsDetail,
+                                            onBack = { navController.safePopBack() },
+                                            onOpenQqIntegration = {
+                                                wideSettingsDetail = SettingsDetailPane.QQ_INTEGRATION
+                                            },
+                                            onOpenWechatIntegration = {
+                                                wideSettingsDetail = SettingsDetailPane.WECHAT_INTEGRATION
+                                            },
+                                            onOpenQqBotSettings = {
+                                                wideSettingsDetail = SettingsDetailPane.QQ_BOT
+                                            },
+                                        )
+                                    }
+                                    VerticalDivider(
+                                        thickness = 0.5.dp,
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                    )
+                                    Box(Modifier.weight(1f).fillMaxHeight()) {
+                                        when (wideSettingsDetail) {
+                                            SettingsDetailPane.QQ_INTEGRATION -> QqIntegrationSettingsScreen(
+                                                state = state,
+                                                showBackButton = false,
+                                                onBack = {},
+                                            )
+                                            SettingsDetailPane.WECHAT_INTEGRATION -> WechatIntegrationSettingsScreen(
+                                                state = state,
+                                                showBackButton = false,
+                                                onBack = {},
+                                            )
+                                            SettingsDetailPane.QQ_BOT -> QqBotSettingsScreen(
+                                                state = state,
+                                                showBackButton = false,
+                                                onBack = {},
+                                                onOpenAdvanced = {
+                                                    wideSettingsDetail = SettingsDetailPane.QQ_BOT_ADVANCED
+                                                },
+                                            )
+                                            SettingsDetailPane.QQ_BOT_ADVANCED -> QqBotAdvancedSettingsScreen(
+                                                onBack = { wideSettingsDetail = SettingsDetailPane.QQ_BOT },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    composable<QqIntegrationRoute> {
+                        NavPageSurface {
+                            QqIntegrationSettingsScreen(
+                                state = state,
+                                onBack = { navController.safePopBack() },
+                            )
+                        }
+                    }
+                    composable<WechatIntegrationRoute> {
+                        NavPageSurface {
+                            WechatIntegrationSettingsScreen(
+                                state = state,
+                                onBack = { navController.safePopBack() },
+                            )
+                        }
+                    }
+                    composable<QqBotSettingsRoute> {
+                        NavPageSurface {
+                            QqBotSettingsScreen(
+                                state = state,
+                                onBack = { navController.safePopBack() },
+                                onOpenAdvanced = { navController.safeNavigate(QqBotAdvancedRoute) },
+                            )
+                        }
+                    }
+                    composable<QqBotAdvancedRoute> {
+                        NavPageSurface {
+                            QqBotAdvancedSettingsScreen(
+                                onBack = { navController.safePopBack() },
+                            )
+                        }
+                    }
                 }
-                composable<PackRoute> { entry ->
-                    val route = entry.toRoute<PackRoute>()
-                    PackManagerScreen(
-                        state = state,
-                        packName = route.packName,
-                        onBack = { navController.popBackStack() },
-                    )
+
+                if (state.busy) {
+                    CircularProgressIndicator(Modifier.align(Alignment.Center))
                 }
-                composable<SettingsRoute> {
-                    SettingsScreen(
-                        state = state,
-                        onBack = { navController.popBackStack() },
-                        onOpenQqIntegration = { navController.navigate(QqIntegrationRoute) },
-                        onOpenWechatIntegration = { navController.navigate(WechatIntegrationRoute) },
-                        onOpenQqBotSettings = { navController.navigate(QqBotSettingsRoute) },
-                    )
-                }
-                composable<QqIntegrationRoute> {
-                    QqIntegrationSettingsScreen(
-                        state = state,
-                        onBack = { navController.popBackStack() },
-                    )
-                }
-                composable<WechatIntegrationRoute> {
-                    WechatIntegrationSettingsScreen(
-                        state = state,
-                        onBack = { navController.popBackStack() },
-                    )
-                }
-                composable<QqBotSettingsRoute> {
-                    QqBotSettingsScreen(
-                        state = state,
-                        onBack = { navController.popBackStack() },
-                        onOpenAdvanced = { navController.navigate(QqBotAdvancedRoute) },
-                    )
-                }
-                composable<QqBotAdvancedRoute> {
-                    QqBotAdvancedSettingsScreen(
-                        onBack = { navController.popBackStack() },
-                    )
+                state.message?.let { text ->
+                    Card(
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.inverseSurface),
+                        onClick = state::dismissMessage,
+                    ) {
+                        Text(
+                            text,
+                            color = MaterialTheme.colorScheme.inverseOnSurface,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
                 }
             }
 
-            if (state.busy) {
-                CircularProgressIndicator(Modifier.align(Alignment.Center))
-            }
-            state.message?.let { text ->
-                Card(
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.inverseSurface),
-                    onClick = state::dismissMessage,
-                ) {
-                    Text(
-                        text,
-                        color = MaterialTheme.colorScheme.inverseOnSurface,
-                        modifier = Modifier.padding(12.dp),
-                    )
-                }
+            // 同窗口顶层全屏预览覆盖层：不创建新 Dialog 窗口，打开/关闭全程底层其他 GIF 零中断。
+            activePreview?.let { request ->
+                FullScreenPreview(
+                    state = state,
+                    packName = request.packName,
+                    records = request.records,
+                    initialPage = request.initialPage,
+                    sourceBoundsInRoot = request.sourceBoundsInRoot,
+                    onDismiss = { activePreview = null },
+                )
             }
         }
     }
+}
+
+/** 为每个导航页面提供独立的不透明背景层，防止侧面滑入/滑出转场期间透出底层旧页面内容。 */
+@Composable
+private fun NavPageSurface(content: @Composable () -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background,
+        content = content,
+    )
 }

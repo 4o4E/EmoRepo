@@ -66,10 +66,14 @@ class SharedEmoticonPanelController(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val dark = hostContext.resources.configuration.uiMode and
         Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-    private val foregroundColor = if (dark) Color.WHITE else Color.rgb(30, 30, 30)
-    private val secondaryColor = if (dark) Color.LTGRAY else Color.DKGRAY
-    private val surfaceColor = if (dark) Color.rgb(38, 38, 42) else Color.WHITE
-    private val selectedColor = if (dark) Color.rgb(45, 105, 175) else Color.rgb(210, 232, 255)
+    private val foregroundColor = if (dark) Color.rgb(238, 241, 247) else Color.rgb(24, 28, 36)
+    private val secondaryColor = if (dark) Color.rgb(154, 163, 178) else Color.rgb(107, 114, 128)
+    private val surfaceColor = if (dark) Color.rgb(22, 25, 32) else Color.rgb(244, 246, 250)
+    private val tileSurfaceColor = if (dark) Color.rgb(35, 40, 52) else Color.WHITE
+    private val tileBorderColor = if (dark) Color.argb(26, 255, 255, 255) else Color.argb(20, 24, 28, 36)
+    private val dockSurfaceColor = if (dark) Color.rgb(28, 32, 41) else Color.WHITE
+    private val countChipColor = if (dark) Color.rgb(38, 44, 56) else Color.rgb(232, 236, 244)
+    private val selectedColor = if (dark) Color.rgb(42, 74, 122) else Color.rgb(214, 231, 255)
 
     private val sheetHost = PanelRootFrameLayout(
         hostContext,
@@ -108,6 +112,7 @@ class SharedEmoticonPanelController(
     private var revision = 0L
     private var packs: List<SharedPanelPack> = emptyList()
     private var panelColumns = DEFAULT_PANEL_COLUMNS
+    private var panelScrubWidthPercent = DEFAULT_SCRUB_WIDTH_PERCENT
     private var packScrubEnabled = false
     private var tabAdapter: PackTabAdapter? = null
     private var contentAdapter: PanelContentAdapter? = null
@@ -258,13 +263,16 @@ class SharedEmoticonPanelController(
     private fun buildContent() {
         drawerRoot.orientation = LinearLayout.VERTICAL
         drawerRoot.isClickable = true
-        drawerRoot.setPadding(dp(4), dp(4), dp(4), dp(4))
-        drawerRoot.background = roundedBackground(surfaceColor, dp(20).toFloat())
+        drawerRoot.setPadding(0, dp(4), 0, 0)
+        drawerRoot.background = topRoundedBackground(surfaceColor, dp(22).toFloat())
 
         val headerBar = FrameLayout(hostContext)
         headerBar.addView(
             View(hostContext).apply {
-                background = roundedBackground(if (dark) Color.DKGRAY else Color.LTGRAY, dp(2).toFloat())
+                background = roundedBackground(
+                    if (dark) Color.argb(72, 255, 255, 255) else Color.argb(56, 24, 28, 36),
+                    dp(2).toFloat(),
+                )
             },
             FrameLayout.LayoutParams(dp(38), dp(4), Gravity.CENTER),
         )
@@ -281,7 +289,7 @@ class SharedEmoticonPanelController(
         headerBar.addView(
             topSettingsButton,
             FrameLayout.LayoutParams(dp(34), dp(26), Gravity.END or Gravity.CENTER_VERTICAL).apply {
-                marginEnd = dp(4)
+                marginEnd = dp(10)
             },
         )
         drawerRoot.addView(
@@ -294,18 +302,27 @@ class SharedEmoticonPanelController(
         packTabs.layoutManager = LinearLayoutManager(hostContext, RecyclerView.HORIZONTAL, false)
         packTabs.itemAnimator = null
         packTabs.overScrollMode = View.OVER_SCROLL_NEVER
-        packTabs.setBackgroundColor(surfaceColor)
-        packTabs.elevation = dp(4).toFloat()
+        packTabs.setPadding(dp(8), dp(5), dp(8), dp(5))
+        packTabs.clipToPadding = false
+        packTabs.background = GradientDrawable().apply {
+            setColor(dockSurfaceColor)
+            setStroke(1, tileBorderColor)
+        }
+        packTabs.elevation = dp(6).toFloat()
 
         val content = FrameLayout(hostContext)
         contentList.itemAnimator = null
         contentList.overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
-        contentList.setPadding(0, 0, 0, dp(PACK_TAB_HEIGHT_DP + 2))
+        contentList.setPadding(dp(CONTENT_SIDE_PADDING_DP), 0, dp(CONTENT_SIDE_PADDING_DP), dp(PACK_TAB_HEIGHT_DP + 6))
         contentList.clipToPadding = false
-        contentList.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
-            if ((bottom - top) != (oldBottom - oldTop) && (bottom - top) > 0) {
+        contentList.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            val widthChanged = (right - left) != (oldRight - oldLeft) && (right - left) > 0
+            val heightChanged = (bottom - top) != (oldBottom - oldTop) && (bottom - top) > 0
+            if (widthChanged || heightChanged) {
                 contentList.post {
-                    if (!destroyed.get()) contentAdapter?.refreshTrailingSpace()
+                    if (destroyed.get()) return@post
+                    if (widthChanged) contentAdapter?.notifyDataSetChanged()
+                    contentAdapter?.refreshTrailingSpace()
                 }
             }
         }
@@ -338,9 +355,7 @@ class SharedEmoticonPanelController(
         content.addView(globalProgress, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER))
         drawerRoot.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        val drawerWidth = maxDrawerWidthPx?.let { limit ->
-            minOf(hostContext.resources.displayMetrics.widthPixels, limit)
-        } ?: ViewGroup.LayoutParams.MATCH_PARENT
+        val drawerWidth = resolvedDrawerWidthLayoutParam()
 
         if (dimBackdrop) {
             sheetHost.setBackgroundColor(Color.argb(132, 0, 0, 0))
@@ -390,8 +405,12 @@ class SharedEmoticonPanelController(
         previewOverlay.isClickable = false
         previewOverlay.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         previewCard.apply {
-            background = roundedBackground(if (dark) Color.rgb(28, 28, 32) else Color.WHITE, dp(18).toFloat())
-            elevation = dp(10).toFloat()
+            background = GradientDrawable().apply {
+                setColor(tileSurfaceColor)
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), tileBorderColor)
+            }
+            elevation = dp(12).toFloat()
         }
         previewImage.scaleType = ImageView.ScaleType.FIT_CENTER
         previewImage.setPadding(dp(10))
@@ -443,8 +462,14 @@ class SharedEmoticonPanelController(
 
     private fun applyPanelSnapshot(snapshot: SharedPanelSnapshot) {
         panelColumns = snapshot.columns
+        panelScrubWidthPercent = snapshot.scrubWidthPercent.coerceIn(
+            MINIMUM_SCRUB_WIDTH_PERCENT,
+            MAXIMUM_SCRUB_WIDTH_PERCENT,
+        )
         packScrubEnabled = snapshot.packScrubEnabled
         revision = snapshot.revision
+        applyDrawerWidth()
+        packScrubOverlay.setWidthPercent(panelScrubWidthPercent)
         packs = orderSharedPanelPacksForBrowsing(
             snapshot.packs.filter { pack ->
                 pack.id == EmoRepoIpcContract.VIRTUAL_RECENT_PACK_ID || pack.itemCount > 0
@@ -455,6 +480,33 @@ class SharedEmoticonPanelController(
         } else {
             showContent()
             bindPacks()
+        }
+    }
+
+    private fun resolvedDrawerWidthPx(): Int {
+        val screenWidth = hostContext.resources.displayMetrics.widthPixels
+        val limit = maxDrawerWidthPx ?: dp(MAX_DRAWER_WIDTH_DP)
+        return minOf(screenWidth, limit).coerceAtLeast(1)
+    }
+
+    private fun resolvedDrawerWidthLayoutParam(): Int {
+        val screenWidth = hostContext.resources.displayMetrics.widthPixels
+        val limit = maxDrawerWidthPx ?: dp(MAX_DRAWER_WIDTH_DP)
+        return if (screenWidth <= limit) {
+            ViewGroup.LayoutParams.MATCH_PARENT
+        } else {
+            limit
+        }
+    }
+
+    private fun applyDrawerWidth() {
+        val targetWidth = resolvedDrawerWidthLayoutParam()
+        listOf(drawerRoot, packTabs, packScrubOverlay.view).forEach { target ->
+            val lp = target.layoutParams as? FrameLayout.LayoutParams ?: return@forEach
+            if (lp.width != targetWidth) {
+                lp.width = targetWidth
+                target.layoutParams = lp
+            }
         }
     }
 
@@ -506,7 +558,12 @@ class SharedEmoticonPanelController(
         } else {
             0
         }
-        contentList.setPadding(0, 0, 0, baseBottom + hiddenBottom)
+        contentList.setPadding(
+            dp(CONTENT_SIDE_PADDING_DP),
+            0,
+            dp(CONTENT_SIDE_PADDING_DP),
+            baseBottom + hiddenBottom,
+        )
         contentAdapter?.refreshTrailingSpace()
     }
 
@@ -908,11 +965,10 @@ class SharedEmoticonPanelController(
     }
 
     private inner class PackTabHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
-        private val container = itemView as LinearLayout
+        private val container = itemView as FrameLayout
         private val coverFrame = container.getChildAt(0) as FrameLayout
         private val cover = coverFrame.getChildAt(0) as ImageView
         private val collapsedScrim = coverFrame.getChildAt(1)
-        private val name = container.getChildAt(1) as TextView
         private var disposable: Disposable? = null
 
         fun bind(pack: SharedPanelPack, selected: Boolean, onClick: () -> Unit) {
@@ -920,7 +976,6 @@ class SharedEmoticonPanelController(
             cover.setImageDrawable(null)
             cover.contentDescription = "${pack.displayName} 封面"
             collapsedScrim.visibility = if (pack.collapsed) View.VISIBLE else View.GONE
-            name.text = pack.displayName
             container.background = roundedBackground(
                 if (selected) selectedColor else Color.TRANSPARENT,
                 dp(12).toFloat(),
@@ -928,7 +983,7 @@ class SharedEmoticonPanelController(
             container.setOnClickListener { onClick() }
             disposable = loadPackCover(cover, pack)
             if (disposable == null && pack.id == EmoRepoIpcContract.VIRTUAL_RECENT_PACK_ID) {
-                cover.setImageResource(android.R.drawable.ic_menu_recent_history)
+                cover.setImageDrawable(RecentClockDrawable(if (selected) foregroundColor else secondaryColor))
             }
         }
 
@@ -936,9 +991,8 @@ class SharedEmoticonPanelController(
             disposable?.dispose()
             disposable = null
             collapsedScrim.visibility = View.GONE
-            cover.setImageResource(android.R.drawable.ic_menu_preferences)
+            cover.setImageDrawable(SettingsGearDrawable(secondaryColor))
             cover.contentDescription = "打开 EmoRepo 设置"
-            name.text = "设置"
             container.background = roundedBackground(Color.TRANSPARENT, dp(12).toFloat())
             container.setOnClickListener { onClick() }
         }
@@ -947,11 +1001,10 @@ class SharedEmoticonPanelController(
             disposable?.dispose()
             disposable = null
             collapsedScrim.visibility = View.GONE
-            cover.setImageDrawable(ArchiveIconDrawable(foregroundColor))
+            cover.setImageDrawable(ArchiveIconDrawable(if (selected || expanded) foregroundColor else secondaryColor))
             cover.contentDescription = if (expanded) "收起折叠表情包" else "展开折叠表情包"
-            name.text = "折叠"
             container.background = roundedBackground(
-                if (selected) selectedColor else Color.TRANSPARENT,
+                if (selected || expanded) selectedColor else Color.TRANSPARENT,
                 dp(12).toFloat(),
             )
             container.setOnClickListener { onClick() }
@@ -964,14 +1017,18 @@ class SharedEmoticonPanelController(
         }
     }
 
-    private fun createPackTab(): LinearLayout = LinearLayout(hostContext).apply {
-        orientation = LinearLayout.VERTICAL
-        gravity = Gravity.CENTER
-        setPadding(dp(2), dp(2), dp(2), dp(1))
-        layoutParams = RecyclerView.LayoutParams(dp(PACK_TAB_WIDTH_DP), dp(66)).apply {
-            marginEnd = dp(1)
+    private fun createPackTab(): FrameLayout = FrameLayout(hostContext).apply {
+        layoutParams = RecyclerView.LayoutParams(dp(PACK_TAB_WIDTH_DP), dp(42)).apply {
+            marginEnd = dp(4)
         }
         val coverFrame = FrameLayout(hostContext).apply {
+            val radius = dp(8).toFloat()
+            outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: android.graphics.Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, radius)
+                }
+            }
+            clipToOutline = true
             addView(
                 ImageView(hostContext).apply {
                     preserveImageColors()
@@ -999,17 +1056,7 @@ class SharedEmoticonPanelController(
         }
         addView(
             coverFrame,
-            LinearLayout.LayoutParams(dp(PACK_COVER_SIZE_DP), dp(PACK_COVER_SIZE_DP)),
-        )
-        addView(
-            TextView(hostContext).apply {
-                gravity = Gravity.CENTER
-                textSize = 11f
-                maxLines = 1
-                ellipsize = android.text.TextUtils.TruncateAt.END
-                setTextColor(foregroundColor)
-            },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(20)),
+            FrameLayout.LayoutParams(dp(PACK_COVER_SIZE_DP), dp(PACK_COVER_SIZE_DP), Gravity.CENTER),
         )
     }
 
@@ -1044,9 +1091,9 @@ class SharedEmoticonPanelController(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             dp(CONTENT_HEADER_HEIGHT_DP),
                         )
-                        setPadding(dp(8), dp(8), dp(8), dp(4))
+                        setPadding(dp(4), dp(12), dp(4), dp(6))
                         addView(TextView(hostContext).apply {
-                            textSize = 14f
+                            textSize = 16.5f
                             setTextColor(foregroundColor)
                             setTypeface(typeface, android.graphics.Typeface.BOLD)
                             maxLines = 1
@@ -1055,6 +1102,8 @@ class SharedEmoticonPanelController(
                         addView(TextView(hostContext).apply {
                             textSize = 12f
                             setTextColor(secondaryColor)
+                            setPadding(dp(8), dp(2), dp(8), dp(2))
+                            background = roundedBackground(countChipColor, dp(999).toFloat())
                         })
                     }
                     HeaderHolder(row)
@@ -1062,9 +1111,23 @@ class SharedEmoticonPanelController(
                 CONTENT_ITEM_TYPE -> ItemHolder(ImageView(hostContext).apply {
                     preserveImageColors()
                     scaleType = ImageView.ScaleType.FIT_CENTER
-                    layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, cellSize())
-                    setPadding(dp(1))
-                    setBackgroundColor(Color.TRANSPARENT)
+                    val margin = dp(CELL_MARGIN_DP)
+                    layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, cellSize()).apply {
+                        setMargins(margin, margin, margin, margin)
+                    }
+                    setPadding(0, 0, 0, 0)
+                    val radius = dp(10).toFloat()
+                    background = GradientDrawable().apply {
+                        setColor(tileSurfaceColor)
+                        cornerRadius = radius
+                        setStroke(1, tileBorderColor)
+                    }
+                    outlineProvider = object : android.view.ViewOutlineProvider() {
+                        override fun getOutline(view: View, outline: android.graphics.Outline) {
+                            outline.setRoundRect(0, 0, view.width, view.height, radius)
+                        }
+                    }
+                    clipToOutline = true
                 })
                 else -> FooterHolder(View(hostContext).apply { setBackgroundColor(Color.TRANSPARENT) })
             }
@@ -1227,7 +1290,8 @@ class SharedEmoticonPanelController(
             val itemCount = sectionItems[lastPackPosition]?.size ?: allPacks[lastPackPosition].itemCount
             val rows = (itemCount + panelColumns - 1) / panelColumns
             val viewport = contentList.height - contentList.paddingTop - contentList.paddingBottom
-            return (viewport - dp(CONTENT_HEADER_HEIGHT_DP) - rows * cellSize()).coerceAtLeast(0)
+            val rowHeight = cellSize() + dp(CELL_MARGIN_DP) * 2
+            return (viewport - dp(CONTENT_HEADER_HEIGHT_DP) - rows * rowHeight).coerceAtLeast(0)
         }
 
         private fun bindItem(image: ImageView, item: SharedPanelItem?, adapterPosition: Int) {
@@ -1364,7 +1428,7 @@ class SharedEmoticonPanelController(
             private val count = row.getChildAt(1) as TextView
 
             fun bind(pack: SharedPanelPack, loadedCount: Int?) {
-                name.text = pack.displayName
+                name.text = if (pack.collapsed) "${pack.displayName} · 折叠" else pack.displayName
                 count.text = (loadedCount ?: pack.itemCount).toString()
             }
         }
@@ -1554,10 +1618,9 @@ class SharedEmoticonPanelController(
     }
 
     private fun cellSize(): Int {
-        val availableWidth = contentList.width.takeIf { it > 0 }
-            ?: maxDrawerWidthPx?.let { limit -> minOf(hostContext.resources.displayMetrics.widthPixels, limit) }
-            ?: hostContext.resources.displayMetrics.widthPixels
-        return (availableWidth - dp(2) * (panelColumns - 1)) / panelColumns
+        val totalWidth = contentList.width.takeIf { it > 0 } ?: resolvedDrawerWidthPx()
+        val innerWidth = (totalWidth - dp(CONTENT_SIDE_PADDING_DP) * 2).coerceAtLeast(1)
+        return ((innerWidth / panelColumns) - dp(CELL_MARGIN_DP) * 2).coerceAtLeast(dp(24))
     }
 
     private fun View.preserveMediaColors() {
@@ -1575,6 +1638,11 @@ class SharedEmoticonPanelController(
     private fun roundedBackground(color: Int, radius: Float) = GradientDrawable().apply {
         setColor(color)
         cornerRadius = radius
+    }
+
+    private fun topRoundedBackground(color: Int, radius: Float) = GradientDrawable().apply {
+        setColor(color)
+        cornerRadii = floatArrayOf(radius, radius, radius, radius, 0f, 0f, 0f, 0f)
     }
 
     private class PanelRootFrameLayout(
@@ -1873,11 +1941,17 @@ class SharedEmoticonPanelController(
         }
 
         private const val DEFAULT_PANEL_COLUMNS = 4
+        private const val MAX_DRAWER_WIDTH_DP = 560
+        private const val DEFAULT_SCRUB_WIDTH_PERCENT = 80
+        private const val MINIMUM_SCRUB_WIDTH_PERCENT = 50
+        private const val MAXIMUM_SCRUB_WIDTH_PERCENT = 100
         private const val COLLAPSED_HEIGHT_RATIO = 0.72f
         private const val EXPANDED_HEIGHT_RATIO = 0.92f
-        private const val PACK_TAB_WIDTH_DP = 60
-        private const val PACK_COVER_SIZE_DP = 38
-        private const val PACK_TAB_HEIGHT_DP = 68
+        private const val CONTENT_SIDE_PADDING_DP = 8
+        private const val CELL_MARGIN_DP = 3
+        private const val PACK_TAB_WIDTH_DP = 46
+        private const val PACK_COVER_SIZE_DP = 32
+        private const val PACK_TAB_HEIGHT_DP = 54
         private const val SCRUB_OVERLAY_HEIGHT_DP = 220
         private const val SCRUB_COVER_DECODE_DP = 82
         private const val SCRUB_START_SLOP_RATIO = 0.55f
@@ -1891,11 +1965,44 @@ class SharedEmoticonPanelController(
         private const val CONTENT_HEADER_TYPE = 0
         private const val CONTENT_ITEM_TYPE = 1
         private const val CONTENT_FOOTER_TYPE = 2
-        private const val CONTENT_HEADER_HEIGHT_DP = 36
+        private const val CONTENT_HEADER_HEIGHT_DP = 46
         private const val PRELOAD_VISIBLE_ROWS = 8
         private const val DRAWER_CLOSE_RATIO = 0.22f
         private const val DRAWER_CLOSE_VELOCITY = 1_200f
         private const val DRAWER_CLOSE_DURATION_MS = 160L
         private const val DRAWER_RESIZE_DURATION_MS = 220L
     }
+}
+
+internal class RecentClockDrawable(color: Int) : Drawable() {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        this.color = color
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    override fun draw(canvas: Canvas) {
+        val scale = minOf(bounds.width(), bounds.height()) / 24f
+        if (scale <= 0f) return
+        paint.strokeWidth = 1.9f * scale
+        val cx = bounds.centerX().toFloat()
+        val cy = bounds.centerY().toFloat()
+        canvas.drawCircle(cx, cy, 8f * scale, paint)
+        canvas.drawLine(cx, cy - 4.2f * scale, cx, cy, paint)
+        canvas.drawLine(cx, cy, cx + 3.2f * scale, cy + 2.2f * scale, paint)
+    }
+
+    override fun setAlpha(alpha: Int) {
+        paint.alpha = alpha
+        invalidateSelf()
+    }
+
+    override fun setColorFilter(colorFilter: ColorFilter?) {
+        paint.colorFilter = colorFilter
+        invalidateSelf()
+    }
+
+    @Deprecated("Android Drawable 兼容接口")
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 }

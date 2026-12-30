@@ -65,6 +65,7 @@ object EmoRepoIpcContract {
     const val COLUMN_ANIMATED = "animated"
     const val COLUMN_SOURCE_PACK_ID = "source_pack_id"
     const val COLUMN_PANEL_COLUMNS = "panel_columns"
+    const val COLUMN_PANEL_SCRUB_WIDTH_PERCENT = "panel_scrub_width_percent"
     const val COLUMN_PANEL_PACK_SCRUB_ENABLED = "panel_pack_scrub_enabled"
     const val COLUMN_QQ_INTEGRATION_MODE = "qq_integration_mode"
     const val COLUMN_WRITABLE = "writable"

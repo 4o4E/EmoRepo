@@ -50,10 +50,12 @@ fun resolveCenteredDockGeometry(
     innerTrackPaddingPx: Float,
     packCount: Int = DEFAULT_DOCK_VISIBLE_COUNT,
     visibleCount: Int = DEFAULT_DOCK_VISIBLE_COUNT,
+    widthRatio: Float = CENTERED_DOCK_WIDTH_RATIO,
 ): CenteredDockGeometry {
     val safeMargin = horizontalMarginPx.coerceIn(0f, (barWidth / 2f - 1f).coerceAtLeast(0f))
     val maxAvailable = (barWidth - 2f * safeMargin).coerceAtLeast(1f)
-    val fullCapsuleWidth = minOf(barWidth * CENTERED_DOCK_WIDTH_RATIO, maxCapsuleWidthPx, maxAvailable)
+    val safeRatio = widthRatio.coerceIn(0.45f, 1f)
+    val fullCapsuleWidth = minOf(barWidth * safeRatio, maxCapsuleWidthPx, maxAvailable)
         .coerceAtLeast(1f)
     val safeInnerPad = innerTrackPaddingPx.coerceIn(0f, (fullCapsuleWidth / 2f - 1f).coerceAtLeast(0f))
     val fullTrackSpan = (fullCapsuleWidth - 2f * safeInnerPad).coerceAtLeast(1f)
@@ -74,6 +76,21 @@ fun resolveCenteredDockGeometry(
         trackStart = capsuleLeft + safeInnerPad,
         trackEnd = capsuleRight - safeInnerPad,
     )
+}
+
+/** 按胶囊可用轨道宽度自适应计算舒适的同屏图标槽位数（3–9 个），避免调窄时图标挤叠。 */
+fun resolveDockVisibleCount(
+    barWidth: Float,
+    widthRatio: Float,
+    horizontalMarginPx: Float,
+    innerTrackPaddingPx: Float,
+    preferredSlotSpacingPx: Float,
+): Int {
+    val maxAvailable = (barWidth - 2f * horizontalMarginPx).coerceAtLeast(1f)
+    val targetWidth = minOf(barWidth * widthRatio.coerceIn(0.45f, 1f), maxAvailable)
+    val trackSpan = (targetWidth - 2f * innerTrackPaddingPx).coerceAtLeast(1f)
+    val spacing = preferredSlotSpacingPx.coerceAtLeast(1f)
+    return ((trackSpan / spacing).toInt() + 1).coerceIn(MIN_DOCK_VISIBLE_COUNT, MAX_DOCK_VISIBLE_COUNT)
 }
 
 /**
@@ -236,6 +253,8 @@ fun hitTestParallaxDockSlot(
 }
 
 internal const val DEFAULT_DOCK_VISIBLE_COUNT = 7
+internal const val MIN_DOCK_VISIBLE_COUNT = 3
+internal const val MAX_DOCK_VISIBLE_COUNT = 9
 internal const val CENTERED_DOCK_WIDTH_RATIO = 0.80f
 internal const val WAVE_INFLUENCE_RADIUS = 2.15f
 private const val EDGE_FADE_SLOTS = 1.15f

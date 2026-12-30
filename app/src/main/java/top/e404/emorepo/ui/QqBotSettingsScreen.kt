@@ -96,6 +96,7 @@ fun QqBotSettingsScreen(
     state: EmoRepoState,
     onBack: () -> Unit,
     onOpenAdvanced: () -> Unit,
+    showBackButton: Boolean = true,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -173,7 +174,7 @@ fun QqBotSettingsScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item { SettingsTopBar(title = "QQ 官方机器人收录", onBack = onBack) }
+        item { SettingsTopBar(title = "QQ 官方机器人收录", onBack = onBack, showBack = showBackButton) }
 
         item {
             SettingsGroup("运行状态") {

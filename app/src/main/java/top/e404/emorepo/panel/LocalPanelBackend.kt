@@ -102,6 +102,7 @@ class LocalPanelBackend(
             revision = revision,
             packs = panelPacks,
             packScrubEnabled = settings.qqPanelPackScrubEnabled,
+            scrubWidthPercent = settings.qqPanelScrubWidthPercent,
         )
     }
 

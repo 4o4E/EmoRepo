@@ -1,6 +1,7 @@
 package top.e404.emorepo.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +19,40 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Analytics
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Commit
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Mail
+import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.SentimentSatisfied
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.SmartToy
+import androidx.compose.material.icons.outlined.Smartphone
+import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.Swipe
+import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.VerticalAlignTop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -26,24 +61,22 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -59,21 +92,28 @@ import androidx.compose.ui.unit.dp
 internal fun SettingsTopBar(
     title: String,
     onBack: () -> Unit,
+    showBack: Boolean = true,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 8.dp, bottom = 6.dp),
+            .padding(
+                start = if (showBack) 0.dp else 12.dp,
+                top = 8.dp,
+                bottom = 6.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        IconButton(onClick = onBack) {
-            Icon(
-                imageVector = SettingsIcons.Back,
-                contentDescription = "返回",
-                tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(22.dp),
-            )
+        if (showBack) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    imageVector = SettingsIcons.Back,
+                    contentDescription = "返回",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
         }
         Text(
             text = title,
@@ -135,6 +175,7 @@ internal fun SettingsNavigationRow(
     subtitleIsError: Boolean = false,
     tooltip: String? = null,
     enabled: Boolean = true,
+    selected: Boolean = false,
     showChevron: Boolean = true,
     onClick: () -> Unit,
 ) {
@@ -142,6 +183,10 @@ internal fun SettingsNavigationRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 58.dp)
+            .background(
+                if (selected) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                else androidx.compose.ui.graphics.Color.Transparent,
+            )
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -231,7 +276,11 @@ internal fun SettingsSwitchRow(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.88f),
+            tint = if (enabled) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.88f)
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+            },
             modifier = Modifier.size(22.dp),
         )
         Spacer(Modifier.width(14.dp))
@@ -246,7 +295,11 @@ internal fun SettingsSwitchRow(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = if (enabled) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                    },
                 )
                 if (!tooltip.isNullOrBlank()) {
                     HelpTooltipButton(tooltip)
@@ -256,10 +309,10 @@ internal fun SettingsSwitchRow(
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (subtitleIsError) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
+                    color = when {
+                        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.48f)
+                        subtitleIsError -> MaterialTheme.colorScheme.error
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
                     },
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -270,6 +323,103 @@ internal fun SettingsSwitchRow(
             checked = checked,
             enabled = enabled,
             onCheckedChange = onCheckedChange,
+        )
+    }
+}
+
+/**
+ * 步进拖动条设置条目：左侧线性图标 + 标题与实时值 + 下方步进 Slider，拖动即生效无需弹窗。
+ */
+@Composable
+internal fun SettingsSliderRow(
+    icon: ImageVector,
+    title: String,
+    value: Int,
+    valueRange: IntRange,
+    step: Int = 1,
+    valueLabel: (Int) -> String,
+    subtitle: String? = null,
+    enabled: Boolean = true,
+    onValueChange: (Int) -> Unit,
+) {
+    val span = (valueRange.last - valueRange.first).coerceAtLeast(step)
+    val stepCount = (span / step - 1).coerceAtLeast(0)
+    var sliderFloat by remember(value) { mutableFloatStateOf(value.toFloat()) }
+    val snappedValue = (
+        valueRange.first +
+            (((sliderFloat - valueRange.first) / step).roundToInt() * step)
+        ).coerceIn(valueRange.first, valueRange.last)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (enabled) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.88f)
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                },
+                modifier = Modifier.size(22.dp),
+            )
+            Spacer(Modifier.width(14.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (enabled) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                    },
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = valueLabel(snappedValue),
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = if (enabled) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                },
+            )
+        }
+        Slider(
+            value = sliderFloat,
+            onValueChange = { raw ->
+                sliderFloat = raw
+                val next = (
+                    valueRange.first +
+                        (((raw - valueRange.first) / step).roundToInt() * step)
+                    ).coerceIn(valueRange.first, valueRange.last)
+                if (next != value) onValueChange(next)
+            },
+            valueRange = valueRange.first.toFloat()..valueRange.last.toFloat(),
+            steps = stepCount,
+            enabled = enabled,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 30.dp),
         )
     }
 }
@@ -409,361 +559,39 @@ internal fun <T> SettingsSingleChoiceDialog(
     )
 }
 
-/**
- * 轻量自绘 24dp 线性矢量图标集，无需引入 10+ MB 的 material-icons-extended。
- */
+/** 统一映射 Material 3 官方 Outlined 图标，保持全应用视觉规范一致。 */
 internal object SettingsIcons {
-    private fun strokeIcon(
-        name: String,
-        build: ImageVector.Builder.() -> Unit,
-    ): ImageVector = ImageVector.Builder(
-        name = name,
-        defaultWidth = 24.dp,
-        defaultHeight = 24.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f,
-    ).apply(build).build()
-
-    private fun ImageVector.Builder.strokePath(pathBuilder: androidx.compose.ui.graphics.vector.PathBuilder.() -> Unit) {
-        path(
-            fill = null,
-            stroke = SolidColor(Color.Black),
-            strokeLineWidth = 1.9f,
-            strokeLineCap = StrokeCap.Round,
-            strokeLineJoin = StrokeJoin.Round,
-            pathBuilder = pathBuilder,
-        )
-    }
-
-    val Back: ImageVector by lazy {
-        strokeIcon("back") {
-            strokePath {
-                moveTo(15f, 18f)
-                lineTo(9f, 12f)
-                lineTo(15f, 6f)
-            }
-        }
-    }
-
-    val ChevronRight: ImageVector by lazy {
-        strokeIcon("chevron_right") {
-            strokePath {
-                moveTo(9f, 6f)
-                lineTo(15f, 12f)
-                lineTo(9f, 18f)
-            }
-        }
-    }
-
-    val Sync: ImageVector by lazy {
-        strokeIcon("sync") {
-            strokePath {
-                moveTo(4f, 12f)
-                arcTo(8f, 8f, 0f, false, true, 18.2f, 7f)
-                moveTo(18.5f, 3.8f)
-                lineTo(18.5f, 7.5f)
-                lineTo(14.8f, 7.5f)
-                moveTo(20f, 12f)
-                arcTo(8f, 8f, 0f, false, true, 5.8f, 17f)
-                moveTo(5.5f, 20.2f)
-                lineTo(5.5f, 16.5f)
-                lineTo(9.2f, 16.5f)
-            }
-        }
-    }
-
-    val Storage: ImageVector by lazy {
-        strokeIcon("storage") {
-            strokePath {
-                moveTo(4f, 6f)
-                horizontalLineTo(20f)
-                verticalLineTo(11f)
-                horizontalLineTo(4f)
-                close()
-                moveTo(4f, 13f)
-                horizontalLineTo(20f)
-                verticalLineTo(18f)
-                horizontalLineTo(4f)
-                close()
-                moveTo(8f, 8.5f)
-                horizontalLineTo(8.1f)
-                moveTo(8f, 15.5f)
-                horizontalLineTo(8.1f)
-            }
-        }
-    }
-
-    val Clock: ImageVector by lazy {
-        strokeIcon("clock") {
-            strokePath {
-                moveTo(12f, 4f)
-                arcTo(8f, 8f, 0f, true, true, 11.99f, 4f)
-                moveTo(12f, 8f)
-                verticalLineTo(12f)
-                lineTo(15f, 14f)
-            }
-        }
-    }
-
-    val Commit: ImageVector by lazy {
-        strokeIcon("commit") {
-            strokePath {
-                moveTo(12f, 9f)
-                arcTo(3f, 3f, 0f, true, true, 11.99f, 9f)
-                moveTo(3f, 12f)
-                horizontalLineTo(9f)
-                moveTo(15f, 12f)
-                horizontalLineTo(21f)
-            }
-        }
-    }
-
-    val Person: ImageVector by lazy {
-        strokeIcon("person") {
-            strokePath {
-                moveTo(12f, 4.5f)
-                arcTo(3.5f, 3.5f, 0f, true, true, 11.99f, 4.5f)
-                moveTo(5f, 19.5f)
-                arcTo(7f, 6f, 0f, false, true, 19f, 19.5f)
-            }
-        }
-    }
-
-    val Mail: ImageVector by lazy {
-        strokeIcon("mail") {
-            strokePath {
-                moveTo(4f, 6f)
-                horizontalLineTo(20f)
-                verticalLineTo(18f)
-                horizontalLineTo(4f)
-                close()
-                moveTo(4.5f, 7f)
-                lineTo(12f, 12.5f)
-                lineTo(19.5f, 7f)
-            }
-        }
-    }
-
-    val Key: ImageVector by lazy {
-        strokeIcon("key") {
-            strokePath {
-                moveTo(8.5f, 6.5f)
-                arcTo(4f, 4f, 0f, true, true, 8.49f, 6.5f)
-                moveTo(11.5f, 13.5f)
-                lineTo(19.5f, 19.5f)
-                moveTo(16.5f, 17.2f)
-                lineTo(18.5f, 15.2f)
-            }
-        }
-    }
-
-    val Device: ImageVector by lazy {
-        strokeIcon("device") {
-            strokePath {
-                moveTo(7f, 3.5f)
-                horizontalLineTo(17f)
-                verticalLineTo(20.5f)
-                horizontalLineTo(7f)
-                close()
-                moveTo(11f, 17.5f)
-                horizontalLineTo(13f)
-            }
-        }
-    }
-
-    val History: ImageVector by lazy {
-        strokeIcon("history") {
-            strokePath {
-                moveTo(5f, 7f)
-                horizontalLineTo(19f)
-                moveTo(5f, 12f)
-                horizontalLineTo(15f)
-                moveTo(5f, 17f)
-                horizontalLineTo(12f)
-            }
-        }
-    }
-
-    val Chat: ImageVector by lazy {
-        strokeIcon("chat") {
-            strokePath {
-                moveTo(5f, 5.5f)
-                horizontalLineTo(19f)
-                verticalLineTo(15.5f)
-                horizontalLineTo(10f)
-                lineTo(6f, 19f)
-                verticalLineTo(15.5f)
-                horizontalLineTo(5f)
-                close()
-            }
-        }
-    }
-
-    val Grid: ImageVector by lazy {
-        strokeIcon("grid") {
-            strokePath {
-                moveTo(4.5f, 4.5f)
-                horizontalLineTo(10.5f)
-                verticalLineTo(10.5f)
-                horizontalLineTo(4.5f)
-                close()
-                moveTo(13.5f, 4.5f)
-                horizontalLineTo(19.5f)
-                verticalLineTo(10.5f)
-                horizontalLineTo(13.5f)
-                close()
-                moveTo(4.5f, 13.5f)
-                horizontalLineTo(10.5f)
-                verticalLineTo(19.5f)
-                horizontalLineTo(4.5f)
-                close()
-                moveTo(13.5f, 13.5f)
-                horizontalLineTo(19.5f)
-                verticalLineTo(19.5f)
-                horizontalLineTo(13.5f)
-                close()
-            }
-        }
-    }
-
-    val Scrub: ImageVector by lazy {
-        strokeIcon("scrub") {
-            strokePath {
-                moveTo(4f, 12f)
-                horizontalLineTo(20f)
-                moveTo(7.5f, 8.5f)
-                lineTo(4f, 12f)
-                lineTo(7.5f, 15.5f)
-                moveTo(16.5f, 8.5f)
-                lineTo(20f, 12f)
-                lineTo(16.5f, 15.5f)
-            }
-        }
-    }
-
-    val Bubble: ImageVector by lazy {
-        strokeIcon("bubble") {
-            strokePath {
-                moveTo(12f, 4.5f)
-                arcTo(7.5f, 7.5f, 0f, true, true, 11.99f, 4.5f)
-                moveTo(9.5f, 10.5f)
-                horizontalLineTo(9.6f)
-                moveTo(14.5f, 10.5f)
-                horizontalLineTo(14.6f)
-                moveTo(9f, 14.5f)
-                arcTo(3.5f, 3f, 0f, false, false, 15f, 14.5f)
-            }
-        }
-    }
-
-    val Bot: ImageVector by lazy {
-        strokeIcon("bot") {
-            strokePath {
-                moveTo(12f, 3.5f)
-                verticalLineTo(7f)
-                moveTo(5f, 7f)
-                horizontalLineTo(19f)
-                verticalLineTo(18f)
-                horizontalLineTo(5f)
-                close()
-                moveTo(9.2f, 12f)
-                horizontalLineTo(9.3f)
-                moveTo(14.7f, 12f)
-                horizontalLineTo(14.8f)
-                moveTo(9.5f, 15f)
-                horizontalLineTo(14.5f)
-            }
-        }
-    }
-
-    val Shield: ImageVector by lazy {
-        strokeIcon("shield") {
-            strokePath {
-                moveTo(12f, 3.5f)
-                lineTo(19f, 6.5f)
-                verticalLineTo(12.5f)
-                curveTo(19f, 16.5f, 16f, 19.3f, 12f, 20.5f)
-                curveTo(8f, 19.3f, 5f, 16.5f, 5f, 12.5f)
-                verticalLineTo(6.5f)
-                close()
-            }
-        }
-    }
-
-    val Tune: ImageVector by lazy {
-        strokeIcon("tune") {
-            strokePath {
-                moveTo(4f, 7f)
-                horizontalLineTo(20f)
-                moveTo(4f, 12f)
-                horizontalLineTo(20f)
-                moveTo(4f, 17f)
-                horizontalLineTo(20f)
-                moveTo(9f, 5f)
-                verticalLineTo(9f)
-                moveTo(15f, 10f)
-                verticalLineTo(14f)
-                moveTo(10f, 15f)
-                verticalLineTo(19f)
-            }
-        }
-    }
-
-    val Link: ImageVector by lazy {
-        strokeIcon("link") {
-            strokePath {
-                moveTo(10f, 14f)
-                lineTo(14f, 10f)
-                moveTo(8f, 11f)
-                lineTo(6.5f, 12.5f)
-                arcTo(3.5f, 3.5f, 0f, false, false, 11.5f, 17.5f)
-                lineTo(13f, 16f)
-                moveTo(16f, 13f)
-                lineTo(17.5f, 11.5f)
-                arcTo(3.5f, 3.5f, 0f, false, false, 12.5f, 6.5f)
-                lineTo(11f, 8f)
-            }
-        }
-    }
-
-    val Folder: ImageVector by lazy {
-        strokeIcon("folder") {
-            strokePath {
-                moveTo(3.5f, 6.5f)
-                horizontalLineTo(9.5f)
-                lineTo(11.5f, 8.5f)
-                horizontalLineTo(20.5f)
-                verticalLineTo(18.5f)
-                horizontalLineTo(3.5f)
-                close()
-            }
-        }
-    }
-
-    val Diagnostic: ImageVector by lazy {
-        strokeIcon("diagnostic") {
-            strokePath {
-                moveTo(4f, 13f)
-                horizontalLineTo(7.5f)
-                lineTo(10f, 7f)
-                lineTo(13.5f, 17f)
-                lineTo(16f, 11f)
-                horizontalLineTo(20f)
-            }
-        }
-    }
-
-    val Update: ImageVector by lazy {
-        strokeIcon("update") {
-            strokePath {
-                moveTo(12f, 4f)
-                verticalLineTo(14.5f)
-                moveTo(8f, 11f)
-                lineTo(12f, 15f)
-                lineTo(16f, 11f)
-                moveTo(5f, 19f)
-                horizontalLineTo(19f)
-            }
-        }
-    }
+    val Back: ImageVector = Icons.AutoMirrored.Outlined.ArrowBack
+    val ChevronRight: ImageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight
+    val Menu: ImageVector = Icons.Outlined.Menu
+    val Archive: ImageVector = Icons.Outlined.Inventory2
+    val Sync: ImageVector = Icons.Outlined.Sync
+    val Storage: ImageVector = Icons.Outlined.Storage
+    val Clock: ImageVector = Icons.Outlined.Schedule
+    val Commit: ImageVector = Icons.Outlined.Commit
+    val Person: ImageVector = Icons.Outlined.Person
+    val Mail: ImageVector = Icons.Outlined.Mail
+    val Key: ImageVector = Icons.Outlined.Key
+    val Device: ImageVector = Icons.Outlined.Smartphone
+    val History: ImageVector = Icons.Outlined.History
+    val Chat: ImageVector = Icons.Outlined.ChatBubbleOutline
+    val Grid: ImageVector = Icons.Outlined.GridView
+    val Scrub: ImageVector = Icons.Outlined.Swipe
+    val Bubble: ImageVector = Icons.Outlined.SentimentSatisfied
+    val Bot: ImageVector = Icons.Outlined.SmartToy
+    val Shield: ImageVector = Icons.Outlined.Security
+    val Tune: ImageVector = Icons.Outlined.Tune
+    val Link: ImageVector = Icons.Outlined.Link
+    val Folder: ImageVector = Icons.Outlined.Folder
+    val Diagnostic: ImageVector = Icons.Outlined.Analytics
+    val Update: ImageVector = Icons.Outlined.SystemUpdate
+    val Plus: ImageVector = Icons.Outlined.Add
+    val Edit: ImageVector = Icons.Outlined.Edit
+    val PinTop: ImageVector = Icons.Outlined.VerticalAlignTop
+    val Trash: ImageVector = Icons.Outlined.Delete
+    val Check: ImageVector = Icons.Outlined.Check
+    val Close: ImageVector = Icons.Outlined.Close
+    val MoreVert: ImageVector = Icons.Outlined.MoreVert
+    val Download: ImageVector = Icons.Outlined.Download
+    val Share: ImageVector = Icons.Outlined.Share
 }

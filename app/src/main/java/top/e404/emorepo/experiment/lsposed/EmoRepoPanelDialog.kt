@@ -83,6 +83,7 @@ internal class EmoRepoPanelDialog private constructor(
                 revision = revision,
                 packs = packs,
                 packScrubEnabled = configuration.packScrubEnabled,
+                scrubWidthPercent = configuration.scrubWidthPercent,
             )
         }
 

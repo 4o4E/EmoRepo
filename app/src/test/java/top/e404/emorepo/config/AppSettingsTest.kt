@@ -33,6 +33,32 @@ class AppSettingsTest {
     }
 
     @Test
+    fun `requires pack list columns between two and six`() {
+        assertEquals(DEFAULT_PACK_LIST_COLUMNS, settings().validated().packListColumns)
+        assertThrows(IllegalArgumentException::class.java) {
+            settings().copy(packListColumns = 1).validated()
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            settings().copy(packListColumns = 7).validated()
+        }
+        assertEquals(2, settings().copy(packListColumns = 2).validated().packListColumns)
+        assertEquals(6, settings().copy(packListColumns = 6).validated().packListColumns)
+    }
+
+    @Test
+    fun `requires QQ panel scrub width percent between fifty and one hundred`() {
+        assertEquals(DEFAULT_QQ_PANEL_SCRUB_WIDTH_PERCENT, settings().validated().qqPanelScrubWidthPercent)
+        assertThrows(IllegalArgumentException::class.java) {
+            settings().copy(qqPanelScrubWidthPercent = 45).validated()
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            settings().copy(qqPanelScrubWidthPercent = 105).validated()
+        }
+        assertEquals(50, settings().copy(qqPanelScrubWidthPercent = 50).validated().qqPanelScrubWidthPercent)
+        assertEquals(100, settings().copy(qqPanelScrubWidthPercent = 100).validated().qqPanelScrubWidthPercent)
+    }
+
+    @Test
     fun `requires QQ panel columns between three and eight`() {
         assertThrows(IllegalArgumentException::class.java) {
             settings().copy(qqPanelColumns = 2).validated()

@@ -35,9 +35,14 @@ import kotlinx.coroutines.delay
 import top.e404.emorepo.BuildConfig
 import top.e404.emorepo.config.DEFAULT_FLOATING_BALL_LABEL
 import top.e404.emorepo.config.FLOATING_BALL_LABEL_PRESETS
+import top.e404.emorepo.config.MAXIMUM_PACK_LIST_COLUMNS
 import top.e404.emorepo.config.MAXIMUM_QQ_PANEL_COLUMNS
+import top.e404.emorepo.config.MAXIMUM_QQ_PANEL_SCRUB_WIDTH_PERCENT
+import top.e404.emorepo.config.MINIMUM_PACK_LIST_COLUMNS
 import top.e404.emorepo.config.MINIMUM_QQ_PANEL_COLUMNS
+import top.e404.emorepo.config.MINIMUM_QQ_PANEL_SCRUB_WIDTH_PERCENT
 import top.e404.emorepo.config.MaintenancePhase
+import top.e404.emorepo.config.QQ_PANEL_SCRUB_WIDTH_STEP_PERCENT
 import top.e404.emorepo.config.QqIntegrationMode
 import top.e404.emorepo.config.SyncPhase
 import top.e404.emorepo.config.WechatIntegrationMode
@@ -53,6 +58,7 @@ import top.e404.emorepo.update.AppUpdatePhase
 
 private enum class ActiveSettingsDialog {
     NONE,
+    OPTIMIZE_REPOSITORY,
     BACKGROUND_INTERVAL,
     COMMIT_MESSAGE,
     AUTHOR_NAME,
@@ -61,9 +67,15 @@ private enum class ActiveSettingsDialog {
     DEVICE_ID,
     MAX_RECENT_RECORDS,
     RECENT_SYNC_DELAY,
-    PANEL_COLUMNS,
     FLOATING_BALL_LABEL,
     APP_UPDATE,
+}
+
+enum class SettingsDetailPane {
+    QQ_INTEGRATION,
+    WECHAT_INTEGRATION,
+    QQ_BOT,
+    QQ_BOT_ADVANCED,
 }
 
 @Composable
@@ -73,6 +85,7 @@ fun SettingsScreen(
     onOpenQqIntegration: () -> Unit,
     onOpenWechatIntegration: () -> Unit,
     onOpenQqBotSettings: () -> Unit,
+    selectedDetail: SettingsDetailPane? = null,
 ) {
     val context = LocalContext.current
     val tokenStore = remember(context) { KeystoreTokenStore(context) }
@@ -161,7 +174,7 @@ fun SettingsScreen(
                         MaintenancePhase.RUNNING,
                     ),
                     showChevron = false,
-                    onClick = state::optimizeRepository,
+                    onClick = { activeDialog = ActiveSettingsDialog.OPTIMIZE_REPOSITORY },
                 )
                 SettingsGroupDivider()
                 SettingsNavigationRow(
@@ -253,6 +266,7 @@ fun SettingsScreen(
                     icon = SettingsIcons.Chat,
                     title = "QQ 接入",
                     subtitle = qqSummary,
+                    selected = selectedDetail == SettingsDetailPane.QQ_INTEGRATION,
                     onClick = onOpenQqIntegration,
                 )
                 SettingsGroupDivider()
@@ -265,14 +279,30 @@ fun SettingsScreen(
                     icon = SettingsIcons.Chat,
                     title = "微信接入",
                     subtitle = wechatSummary,
+                    selected = selectedDetail == SettingsDetailPane.WECHAT_INTEGRATION,
                     onClick = onOpenWechatIntegration,
                 )
                 SettingsGroupDivider()
-                SettingsNavigationRow(
+                SettingsSliderRow(
+                    icon = SettingsIcons.Grid,
+                    title = "表情包列表列数",
+                    subtitle = "主页表情包网格每行显示数量",
+                    value = current.packListColumns,
+                    valueRange = MINIMUM_PACK_LIST_COLUMNS..MAXIMUM_PACK_LIST_COLUMNS,
+                    valueLabel = { col -> "$col 列" },
+                    onValueChange = state::updatePackListColumns,
+                )
+                SettingsGroupDivider()
+                SettingsSliderRow(
                     icon = SettingsIcons.Grid,
                     title = "表情面板列数",
-                    subtitle = "每行 ${current.qqPanelColumns} 列（QQ 与悬浮窗共用）",
-                    onClick = { activeDialog = ActiveSettingsDialog.PANEL_COLUMNS },
+                    subtitle = "QQ 与无障碍悬浮窗面板共用",
+                    value = current.qqPanelColumns,
+                    valueRange = MINIMUM_QQ_PANEL_COLUMNS..MAXIMUM_QQ_PANEL_COLUMNS,
+                    valueLabel = { col -> "$col 列" },
+                    onValueChange = { col ->
+                        state.updatePanelSettings(columns = col)
+                    },
                 )
                 SettingsGroupDivider()
                 SettingsSwitchRow(
@@ -281,7 +311,25 @@ fun SettingsScreen(
                     tooltip = "开启后移除原底部横滑栏，改为底部居中悬浮视差波浪预览条（设置按钮移至面板右上角）；轻点直接切换，按住拖动随距离连续波浪放大并带振动反馈。",
                     checked = current.qqPanelPackScrubEnabled,
                     onCheckedChange = { checked ->
-                        state.updatePanelSettings(current.qqPanelColumns, checked)
+                        state.updatePanelSettings(packScrubEnabled = checked)
+                    },
+                )
+                SettingsGroupDivider()
+                SettingsSliderRow(
+                    icon = SettingsIcons.Tune,
+                    title = "底栏快选滑动条宽度",
+                    subtitle = if (current.qqPanelPackScrubEnabled) {
+                        "调节底部快选胶囊占表情面板宽度的比例"
+                    } else {
+                        "开启「底栏拖动快选表情包」后生效"
+                    },
+                    value = current.qqPanelScrubWidthPercent,
+                    valueRange = MINIMUM_QQ_PANEL_SCRUB_WIDTH_PERCENT..MAXIMUM_QQ_PANEL_SCRUB_WIDTH_PERCENT,
+                    step = QQ_PANEL_SCRUB_WIDTH_STEP_PERCENT,
+                    valueLabel = { pct -> "$pct%" },
+                    enabled = current.qqPanelPackScrubEnabled,
+                    onValueChange = { pct ->
+                        state.updatePanelSettings(scrubWidthPercent = pct)
                     },
                 )
                 SettingsGroupDivider()
@@ -320,6 +368,8 @@ fun SettingsScreen(
                     title = "QQ 官方机器人收录",
                     subtitle = botStatus,
                     subtitleIsError = qqBotEnabled && qqBotRuntimeState.phase == QqBotRuntimePhase.ERROR,
+                    selected = selectedDetail == SettingsDetailPane.QQ_BOT ||
+                        selectedDetail == SettingsDetailPane.QQ_BOT_ADVANCED,
                     onClick = onOpenQqBotSettings,
                 )
             }
@@ -365,6 +415,25 @@ fun SettingsScreen(
     }
 
     when (activeDialog) {
+        ActiveSettingsDialog.OPTIMIZE_REPOSITORY -> AlertDialog(
+            onDismissRequest = { activeDialog = ActiveSettingsDialog.NONE },
+            title = { Text("执行空间优化？") },
+            text = {
+                Text("将先同步本地更改，再在后台清理并压缩 Git 历史冗余对象以释放存储空间，不会删除已有表情。")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        activeDialog = ActiveSettingsDialog.NONE
+                        state.optimizeRepository()
+                    },
+                ) { Text("开始优化") }
+            },
+            dismissButton = {
+                TextButton(onClick = { activeDialog = ActiveSettingsDialog.NONE }) { Text("取消") }
+            },
+        )
+
         ActiveSettingsDialog.BACKGROUND_INTERVAL -> SettingsTextInputDialog(
             title = "后台轮询间隔",
             initialValue = current.backgroundSyncIntervalMinutes.toString(),
@@ -495,17 +564,6 @@ fun SettingsScreen(
             onConfirm = { raw ->
                 activeDialog = ActiveSettingsDialog.NONE
                 state.autoSaveSettings(current.copy(recentSyncDelayMinutes = raw.toInt()))
-            },
-        )
-
-        ActiveSettingsDialog.PANEL_COLUMNS -> SettingsSingleChoiceDialog(
-            title = "表情面板列数",
-            options = (MINIMUM_QQ_PANEL_COLUMNS..MAXIMUM_QQ_PANEL_COLUMNS).map { col -> col to "每行 $col 列" },
-            selected = current.qqPanelColumns,
-            onDismiss = { activeDialog = ActiveSettingsDialog.NONE },
-            onSelect = { col ->
-                activeDialog = ActiveSettingsDialog.NONE
-                state.updatePanelSettings(col, current.qqPanelPackScrubEnabled)
             },
         )
 

@@ -37,6 +37,7 @@ import top.e404.emorepo.overlay.EmoRepoQuickTileService
 fun QqIntegrationSettingsScreen(
     state: EmoRepoState,
     onBack: () -> Unit,
+    showBackButton: Boolean = true,
 ) {
     val context = LocalContext.current
     val settings = state.settings
@@ -44,12 +45,14 @@ fun QqIntegrationSettingsScreen(
     var showModeDialog by remember { mutableStateOf(false) }
     var showTriggerDialog by remember { mutableStateOf(false) }
 
+    val accessibilityMode = settings.qqIntegrationMode == QqIntegrationMode.ACCESSIBILITY
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item { SettingsTopBar(title = "QQ 接入", onBack = onBack) }
+        item { SettingsTopBar(title = "QQ 接入", onBack = onBack, showBack = showBackButton) }
 
         item {
             SettingsGroup("接入方式") {
@@ -59,57 +62,72 @@ fun QqIntegrationSettingsScreen(
                     subtitle = qqModeLabel(settings.qqIntegrationMode),
                     onClick = { showModeDialog = true },
                 )
-                if (settings.qqIntegrationMode == QqIntegrationMode.ACCESSIBILITY) {
-                    SettingsGroupDivider()
-                    SettingsNavigationRow(
-                        icon = SettingsIcons.Bubble,
-                        title = "悬浮窗唤起方式",
-                        subtitle = triggerModeLabel(settings.qqOverlayTriggerMode),
-                        onClick = { showTriggerDialog = true },
-                    )
-                    SettingsGroupDivider()
-                    SettingsSwitchRow(
-                        icon = SettingsIcons.Scrub,
-                        title = "静图转 GIF 发送",
-                        subtitle = "以表情形态发送静图，不修改仓库原图",
-                        checked = settings.qqAccessibilityStaticToGif,
-                        onCheckedChange = { checked ->
-                            state.updateStaticToGifSettings(checked, settings.wechatAccessibilityStaticToGif)
-                        },
-                    )
-                }
+                SettingsGroupDivider()
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Bubble,
+                    title = "悬浮窗唤起方式",
+                    subtitle = if (accessibilityMode) {
+                        triggerModeLabel(settings.qqOverlayTriggerMode)
+                    } else {
+                        "${triggerModeLabel(settings.qqOverlayTriggerMode)}（仅无障碍模式生效）"
+                    },
+                    enabled = accessibilityMode,
+                    onClick = { showTriggerDialog = true },
+                )
+                SettingsGroupDivider()
+                SettingsSwitchRow(
+                    icon = SettingsIcons.Scrub,
+                    title = "静图转 GIF 发送",
+                    subtitle = if (accessibilityMode) {
+                        "以表情形态发送静图，不修改仓库原图"
+                    } else {
+                        "仅无障碍模式生效，LSPosed 模式原生发送表情"
+                    },
+                    checked = settings.qqAccessibilityStaticToGif,
+                    enabled = accessibilityMode,
+                    onCheckedChange = { checked ->
+                        state.updateStaticToGifSettings(checked, settings.wechatAccessibilityStaticToGif)
+                    },
+                )
             }
         }
 
-        if (settings.qqIntegrationMode == QqIntegrationMode.ACCESSIBILITY) {
-            item {
-                SettingsGroup("系统权限与开关") {
+        item {
+            SettingsGroup("无障碍系统权限与开关") {
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Shield,
+                    title = "无障碍服务",
+                    subtitle = when {
+                        !accessibilityMode -> "当前未启用无障碍模式"
+                        accessibilityRunning -> "已开启"
+                        else -> "未开启，点击前往系统设置"
+                    },
+                    subtitleIsError = accessibilityMode && !accessibilityRunning,
+                    enabled = accessibilityMode,
+                    onClick = { openSystemAccessibilitySettings(context) },
+                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    SettingsGroupDivider()
                     SettingsNavigationRow(
-                        icon = SettingsIcons.Shield,
-                        title = "无障碍服务",
-                        subtitle = if (accessibilityRunning) "已开启" else "未开启，点击前往系统设置",
-                        subtitleIsError = !accessibilityRunning,
-                        onClick = { openSystemAccessibilitySettings(context) },
+                        icon = SettingsIcons.Tune,
+                        title = "允许受限设置（Android 13+）",
+                        subtitle = "无障碍开关为灰色时，点右上角菜单放行",
+                        enabled = accessibilityMode && !accessibilityRunning,
+                        onClick = { openPackageInfoSettings(context, context.packageName) },
                     )
-                    if (!accessibilityRunning && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        SettingsGroupDivider()
-                        SettingsNavigationRow(
-                            icon = SettingsIcons.Tune,
-                            title = "允许受限设置（Android 13+）",
-                            subtitle = "无障碍开关为灰色时，点右上角菜单放行",
-                            onClick = { openPackageInfoSettings(context, context.packageName) },
-                        )
-                    }
-                    if (settings.qqOverlayTriggerMode == OverlayTriggerMode.QUICK_TILE) {
-                        SettingsGroupDivider()
-                        SettingsNavigationRow(
-                            icon = SettingsIcons.Grid,
-                            title = "添加控制中心开关",
-                            subtitle = "下拉控制中心点磁贴单次展开表情面板",
-                            onClick = { requestAddQuickTileFromSettings(context) },
-                        )
-                    }
                 }
+                SettingsGroupDivider()
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Grid,
+                    title = "添加控制中心开关",
+                    subtitle = if (accessibilityMode && settings.qqOverlayTriggerMode == OverlayTriggerMode.QUICK_TILE) {
+                        "下拉控制中心点磁贴单次展开表情面板"
+                    } else {
+                        "切换为「无障碍 + 控制中心单次展开」后可用"
+                    },
+                    enabled = accessibilityMode && settings.qqOverlayTriggerMode == OverlayTriggerMode.QUICK_TILE,
+                    onClick = { requestAddQuickTileFromSettings(context) },
+                )
             }
         }
     }
@@ -166,6 +184,7 @@ fun QqIntegrationSettingsScreen(
 fun WechatIntegrationSettingsScreen(
     state: EmoRepoState,
     onBack: () -> Unit,
+    showBackButton: Boolean = true,
 ) {
     val context = LocalContext.current
     val settings = state.settings
@@ -173,12 +192,14 @@ fun WechatIntegrationSettingsScreen(
     var showModeDialog by remember { mutableStateOf(false) }
     var showTriggerDialog by remember { mutableStateOf(false) }
 
+    val accessibilityMode = settings.wechatIntegrationMode == WechatIntegrationMode.ACCESSIBILITY
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item { SettingsTopBar(title = "微信接入", onBack = onBack) }
+        item { SettingsTopBar(title = "微信接入", onBack = onBack, showBack = showBackButton) }
 
         item {
             SettingsGroup("接入方式") {
@@ -188,64 +209,80 @@ fun WechatIntegrationSettingsScreen(
                     subtitle = wechatModeLabel(settings.wechatIntegrationMode),
                     onClick = { showModeDialog = true },
                 )
-                if (settings.wechatIntegrationMode == WechatIntegrationMode.ACCESSIBILITY) {
-                    SettingsGroupDivider()
-                    SettingsNavigationRow(
-                        icon = SettingsIcons.Bubble,
-                        title = "悬浮窗唤起方式",
-                        subtitle = triggerModeLabel(settings.wechatOverlayTriggerMode),
-                        onClick = { showTriggerDialog = true },
-                    )
-                    SettingsGroupDivider()
-                    SettingsSwitchRow(
-                        icon = SettingsIcons.Scrub,
-                        title = "静图转 GIF 发送",
-                        subtitle = "静图临时转为动图表情发送，不修改仓库原图",
-                        checked = settings.wechatAccessibilityStaticToGif,
-                        onCheckedChange = { checked ->
-                            state.updateStaticToGifSettings(settings.qqAccessibilityStaticToGif, checked)
-                        },
-                    )
-                }
+                SettingsGroupDivider()
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Bubble,
+                    title = "悬浮窗唤起方式",
+                    subtitle = if (accessibilityMode) {
+                        triggerModeLabel(settings.wechatOverlayTriggerMode)
+                    } else {
+                        "${triggerModeLabel(settings.wechatOverlayTriggerMode)}（开启无障碍后生效）"
+                    },
+                    enabled = accessibilityMode,
+                    onClick = { showTriggerDialog = true },
+                )
+                SettingsGroupDivider()
+                SettingsSwitchRow(
+                    icon = SettingsIcons.Scrub,
+                    title = "静图转 GIF 发送",
+                    subtitle = if (accessibilityMode) {
+                        "静图临时转为动图表情发送，不修改仓库原图"
+                    } else {
+                        "开启无障碍悬浮窗后生效"
+                    },
+                    checked = settings.wechatAccessibilityStaticToGif,
+                    enabled = accessibilityMode,
+                    onCheckedChange = { checked ->
+                        state.updateStaticToGifSettings(settings.qqAccessibilityStaticToGif, checked)
+                    },
+                )
             }
         }
 
-        if (settings.wechatIntegrationMode == WechatIntegrationMode.ACCESSIBILITY) {
-            item {
-                SettingsGroup("系统权限与开关") {
-                    SettingsNavigationRow(
-                        icon = SettingsIcons.Shield,
-                        title = "无障碍服务",
-                        subtitle = if (accessibilityRunning) "已开启" else "未开启，点击前往系统设置",
-                        subtitleIsError = !accessibilityRunning,
-                        onClick = { openSystemAccessibilitySettings(context) },
-                    )
-                    if (!accessibilityRunning && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        SettingsGroupDivider()
-                        SettingsNavigationRow(
-                            icon = SettingsIcons.Tune,
-                            title = "允许受限设置（Android 13+）",
-                            subtitle = "无障碍开关为灰色时，点右上角菜单放行",
-                            onClick = { openPackageInfoSettings(context, context.packageName) },
-                        )
-                    }
+        item {
+            SettingsGroup("无障碍系统权限与开关") {
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Shield,
+                    title = "无障碍服务",
+                    subtitle = when {
+                        !accessibilityMode -> "当前未启用无障碍模式"
+                        accessibilityRunning -> "已开启"
+                        else -> "未开启，点击前往系统设置"
+                    },
+                    subtitleIsError = accessibilityMode && !accessibilityRunning,
+                    enabled = accessibilityMode,
+                    onClick = { openSystemAccessibilitySettings(context) },
+                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     SettingsGroupDivider()
                     SettingsNavigationRow(
-                        icon = SettingsIcons.Folder,
-                        title = "微信照片权限",
-                        subtitle = "需在微信应用信息中授予「允许访问全部照片」",
-                        onClick = { openPackageInfoSettings(context, WECHAT_PACKAGE_NAME) },
+                        icon = SettingsIcons.Tune,
+                        title = "允许受限设置（Android 13+）",
+                        subtitle = "无障碍开关为灰色时，点右上角菜单放行",
+                        enabled = accessibilityMode && !accessibilityRunning,
+                        onClick = { openPackageInfoSettings(context, context.packageName) },
                     )
-                    if (settings.wechatOverlayTriggerMode == OverlayTriggerMode.QUICK_TILE) {
-                        SettingsGroupDivider()
-                        SettingsNavigationRow(
-                            icon = SettingsIcons.Grid,
-                            title = "添加控制中心开关",
-                            subtitle = "下拉控制中心点磁贴单次展开表情面板",
-                            onClick = { requestAddQuickTileFromSettings(context) },
-                        )
-                    }
                 }
+                SettingsGroupDivider()
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Folder,
+                    title = "微信照片权限",
+                    subtitle = "需在微信应用信息中授予「允许访问全部照片」",
+                    enabled = accessibilityMode,
+                    onClick = { openPackageInfoSettings(context, WECHAT_PACKAGE_NAME) },
+                )
+                SettingsGroupDivider()
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Grid,
+                    title = "添加控制中心开关",
+                    subtitle = if (accessibilityMode && settings.wechatOverlayTriggerMode == OverlayTriggerMode.QUICK_TILE) {
+                        "下拉控制中心点磁贴单次展开表情面板"
+                    } else {
+                        "切换为「无障碍 + 控制中心单次展开」后可用"
+                    },
+                    enabled = accessibilityMode && settings.wechatOverlayTriggerMode == OverlayTriggerMode.QUICK_TILE,
+                    onClick = { requestAddQuickTileFromSettings(context) },
+                )
             }
         }
     }

@@ -31,4 +31,18 @@ class PackReorderTest {
         assertEquals(listOf("collapsed", "normal"), moved.map { it.name })
         assertEquals(listOf(true, false), moved.map { it.collapsed })
     }
+
+    @Test
+    fun ordersCollapsedPacksAtBottomPreservingRelativeOrder() {
+        val records = listOf(
+            PackIndexRecord("a", collapsed = false),
+            PackIndexRecord("b", collapsed = true),
+            PackIndexRecord("c", collapsed = false),
+            PackIndexRecord("d", collapsed = true),
+        )
+
+        val ordered = orderPackRecordsCollapsedLast(records)
+
+        assertEquals(listOf("a", "c", "b", "d"), ordered.map { it.name })
+    }
 }

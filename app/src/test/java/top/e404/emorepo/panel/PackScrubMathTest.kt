@@ -145,4 +145,43 @@ class PackScrubMathTest {
         val focus = mapFingerXToFocusFloat(targetX, geometry, packCount)
         assertTrue(abs(focus - 2f) < 0.05f)
     }
+
+    @Test
+    fun `custom scrub width ratio scales centered capsule and adapts visible slot count`() {
+        val narrow = resolveCenteredDockGeometry(
+            barWidth = 1080f,
+            maxCapsuleWidthPx = 1080f,
+            horizontalMarginPx = 48f,
+            innerTrackPaddingPx = 84f,
+            widthRatio = 0.50f,
+        )
+        val wide = resolveCenteredDockGeometry(
+            barWidth = 1080f,
+            maxCapsuleWidthPx = 1080f,
+            horizontalMarginPx = 48f,
+            innerTrackPaddingPx = 84f,
+            widthRatio = 1.0f,
+        )
+        assertEquals(540f, narrow.capsuleWidth, 0.01f)
+        assertEquals(984f, wide.capsuleWidth, 0.01f)
+        assertEquals(540f, narrow.capsuleCenterX, 0.01f)
+        assertEquals(540f, wide.capsuleCenterX, 0.01f)
+
+        val narrowCount = resolveDockVisibleCount(
+            barWidth = 1080f,
+            widthRatio = 0.50f,
+            horizontalMarginPx = 48f,
+            innerTrackPaddingPx = 84f,
+            preferredSlotSpacingPx = 132f,
+        )
+        val wideCount = resolveDockVisibleCount(
+            barWidth = 1080f,
+            widthRatio = 1.0f,
+            horizontalMarginPx = 48f,
+            innerTrackPaddingPx = 84f,
+            preferredSlotSpacingPx = 132f,
+        )
+        assertTrue(narrowCount in MIN_DOCK_VISIBLE_COUNT..MAX_DOCK_VISIBLE_COUNT)
+        assertTrue(wideCount > narrowCount)
+    }
 }

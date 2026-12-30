@@ -31,10 +31,17 @@ internal object QqPanelRepository {
             }
             val scrubIndex = cursor.getColumnIndex(EmoRepoIpcContract.COLUMN_PANEL_PACK_SCRUB_ENABLED)
             val packScrubEnabled = scrubIndex >= 0 && cursor.getInt(scrubIndex) != 0
+            val scrubWidthIndex = cursor.getColumnIndex(EmoRepoIpcContract.COLUMN_PANEL_SCRUB_WIDTH_PERCENT)
+            val scrubWidthPercent = if (scrubWidthIndex >= 0) {
+                cursor.getInt(scrubWidthIndex).coerceIn(50, 100)
+            } else {
+                80
+            }
             PanelConfiguration(
                 columns = columns,
                 qqIntegrationMode = mode,
                 packScrubEnabled = packScrubEnabled,
+                scrubWidthPercent = scrubWidthPercent,
             )
         }
     }
@@ -191,4 +198,5 @@ internal data class PanelConfiguration(
     val columns: Int,
     val qqIntegrationMode: QqIntegrationMode = QqIntegrationMode.LSPOSED,
     val packScrubEnabled: Boolean = false,
+    val scrubWidthPercent: Int = 80,
 )

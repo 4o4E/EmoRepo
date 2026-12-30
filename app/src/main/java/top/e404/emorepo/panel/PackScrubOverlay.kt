@@ -46,6 +46,8 @@ internal class PackScrubOverlay(
 
     private var packs: List<SharedPanelPack> = emptyList()
     private var selectedIndex: Int = 0
+    private var widthRatio: Float = CENTERED_DOCK_WIDTH_RATIO
+    private var visibleCount: Int = DEFAULT_DOCK_VISIBLE_COUNT
     private var windowCenterFloat: Float = 0f
     private var focusFloat: Float = 0f
     private var scrubAmount: Float = 0f
@@ -174,12 +176,24 @@ internal class PackScrubOverlay(
         }
     }
 
+    fun setWidthPercent(percent: Int) {
+        val nextRatio = (percent.coerceIn(50, 100) / 100f)
+        if (kotlin.math.abs(nextRatio - widthRatio) < 0.001f) return
+        widthRatio = nextRatio
+        if (modeVisible && packs.isNotEmpty() && container.width > 0) {
+            refreshVisibleCount(container.width.toFloat())
+            windowCenterFloat = clampIdleWindowCenter(selectedIndex.toFloat(), packs.size, visibleCount)
+            renderCurrentFrame()
+        }
+    }
+
     fun setPacks(newPacks: List<SharedPanelPack>, initialSelectedIndex: Int) {
         packs = newPacks
         val safeSelected = initialSelectedIndex.coerceIn(0, (newPacks.size - 1).coerceAtLeast(0))
         selectedIndex = safeSelected
         focusFloat = safeSelected.toFloat()
-        windowCenterFloat = clampIdleWindowCenter(safeSelected.toFloat(), newPacks.size)
+        if (container.width > 0) refreshVisibleCount(container.width.toFloat())
+        windowCenterFloat = clampIdleWindowCenter(safeSelected.toFloat(), newPacks.size, visibleCount)
         lastChipPackId = null
         if (!modeVisible || newPacks.isEmpty()) {
             container.visibility = View.GONE
@@ -203,7 +217,7 @@ internal class PackScrubOverlay(
         val safeIndex = packIndex.coerceIn(0, packs.lastIndex)
         selectedIndex = safeIndex
         focusFloat = safeIndex.toFloat()
-        val targetCenter = clampIdleWindowCenter(safeIndex.toFloat(), packs.size)
+        val targetCenter = clampIdleWindowCenter(safeIndex.toFloat(), packs.size, visibleCount)
         idleWindowAnimator?.cancel()
         if (!animate || kotlin.math.abs(targetCenter - windowCenterFloat) < 0.01f) {
             windowCenterFloat = targetCenter
@@ -282,7 +296,7 @@ internal class PackScrubOverlay(
         container.getLocationOnScreen(location)
         val localX = rawX - location[0]
         val geometry = lastGeometry ?: currentGeometry() ?: return null
-        val step = computeDockBaseStep(geometry, packs.size, DEFAULT_DOCK_VISIBLE_COUNT)
+        val step = computeDockBaseStep(geometry, packs.size, visibleCount)
         val maxHitDistance = maxOf(step * 0.62f, dp(BASE_SLOT_SIZE_DP).toFloat() * 0.65f)
         return hitTestParallaxDockSlot(localX, lastSlots, maxHitDistance)
     }
@@ -313,7 +327,7 @@ internal class PackScrubOverlay(
         windowCenterFloat = computeParallaxWindowCenter(
             focusFloat = focusFloat,
             packCount = packs.size,
-            visibleCount = DEFAULT_DOCK_VISIBLE_COUNT,
+            visibleCount = visibleCount,
         )
         val nearest = focusFloat.roundToInt().coerceIn(0, packs.lastIndex)
         selectedIndex = nearest
@@ -346,16 +360,28 @@ internal class PackScrubOverlay(
         idleWindowAnimator = null
     }
 
+    private fun refreshVisibleCount(barWidth: Float) {
+        visibleCount = resolveDockVisibleCount(
+            barWidth = barWidth,
+            widthRatio = widthRatio,
+            horizontalMarginPx = dp(CAPSULE_MIN_SIDE_MARGIN_DP).toFloat(),
+            innerTrackPaddingPx = dp(CAPSULE_INNER_TRACK_PADDING_DP).toFloat(),
+            preferredSlotSpacingPx = dp(PREFERRED_SLOT_SPACING_DP).toFloat(),
+        )
+    }
+
     private fun currentGeometry(): CenteredDockGeometry? {
         val barWidth = container.width.toFloat()
         if (barWidth <= 0f) return null
+        refreshVisibleCount(barWidth)
         return resolveCenteredDockGeometry(
             barWidth = barWidth,
-            maxCapsuleWidthPx = dp(MAX_CAPSULE_WIDTH_DP).toFloat(),
+            maxCapsuleWidthPx = barWidth,
             horizontalMarginPx = dp(CAPSULE_MIN_SIDE_MARGIN_DP).toFloat(),
             innerTrackPaddingPx = dp(CAPSULE_INNER_TRACK_PADDING_DP).toFloat(),
             packCount = packs.size.coerceAtLeast(1),
-            visibleCount = DEFAULT_DOCK_VISIBLE_COUNT,
+            visibleCount = visibleCount,
+            widthRatio = widthRatio,
         )
     }
 
@@ -392,7 +418,7 @@ internal class PackScrubOverlay(
             geometry = geometry,
             maxSlotSizePx = maxSlotPx,
             baseSlotSizePx = baseSlotPx,
-            visibleCount = DEFAULT_DOCK_VISIBLE_COUNT,
+            visibleCount = visibleCount,
         )
         lastSlots = slots
 
@@ -572,7 +598,7 @@ internal class PackScrubOverlay(
                 rememberCover(key, loaded)
             }
             if (disposable == null && pack.id == EmoRepoIpcContract.VIRTUAL_RECENT_PACK_ID) {
-                cover.setImageResource(android.R.drawable.ic_menu_recent_history)
+                cover.setImageDrawable(RecentClockDrawable(foregroundColor))
             }
         }
 
@@ -594,9 +620,10 @@ internal class PackScrubOverlay(
         (value * context.resources.displayMetrics.density + 0.5f).toInt()
 
     companion object {
-        private const val SLOT_POOL_SIZE = 11
+        private const val SLOT_POOL_SIZE = 15
         private const val MAX_SLOT_SIZE_DP = 76
         private const val BASE_SLOT_SIZE_DP = 38
+        private const val PREFERRED_SLOT_SPACING_DP = 44
         private const val CAPSULE_HEIGHT_DP = 58
         private const val CAPSULE_BOTTOM_MARGIN_DP = 14
         private const val CAPSULE_MIN_SIDE_MARGIN_DP = 16
