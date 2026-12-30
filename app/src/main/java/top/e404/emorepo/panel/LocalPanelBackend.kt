@@ -101,6 +101,7 @@ class LocalPanelBackend(
             columns = settings.qqPanelColumns,
             revision = revision,
             packs = panelPacks,
+            packScrubEnabled = settings.qqPanelPackScrubEnabled,
         )
     }
 

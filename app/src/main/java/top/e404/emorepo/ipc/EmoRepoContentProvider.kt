@@ -444,11 +444,18 @@ class EmoRepoContentProvider : ContentProvider() {
         arrayOf(
             EmoRepoIpcContract.COLUMN_PANEL_COLUMNS,
             EmoRepoIpcContract.COLUMN_QQ_INTEGRATION_MODE,
+            EmoRepoIpcContract.COLUMN_PANEL_PACK_SCRUB_ENABLED,
         ),
         1,
     ).apply {
         val settings = SettingsStore(requireNotNull(context).applicationContext).load()
-        addRow(arrayOf<Any>(settings.qqPanelColumns, settings.qqIntegrationMode.name))
+        addRow(
+            arrayOf<Any>(
+                settings.qqPanelColumns,
+                settings.qqIntegrationMode.name,
+                if (settings.qqPanelPackScrubEnabled) 1 else 0,
+            ),
+        )
     }
 
     private fun queryPacks(): Cursor = MatrixCursor(PACK_COLUMNS).apply {

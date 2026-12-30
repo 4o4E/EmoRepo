@@ -78,7 +78,12 @@ internal class EmoRepoPanelDialog private constructor(
             QqLspModeGate.updateCachedMode(configuration.qqIntegrationMode)
             val revision = QqPanelRepository.revision(hostContext)
             val packs = QqPanelRepository.listPacks(hostContext).map(PanelPack::toShared)
-            return SharedPanelSnapshot(configuration.columns, revision, packs)
+            return SharedPanelSnapshot(
+                columns = configuration.columns,
+                revision = revision,
+                packs = packs,
+                packScrubEnabled = configuration.packScrubEnabled,
+            )
         }
 
         override fun loadItems(pack: SharedPanelPack): List<SharedPanelItem> =

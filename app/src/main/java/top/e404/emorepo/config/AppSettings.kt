@@ -37,6 +37,7 @@ data class AppSettings(
     val backgroundSyncIntervalMinutes: Int = DEFAULT_BACKGROUND_SYNC_INTERVAL_MINUTES,
     val commitMessage: String = DEFAULT_COMMIT_MESSAGE,
     val qqPanelColumns: Int = DEFAULT_QQ_PANEL_COLUMNS,
+    val qqPanelPackScrubEnabled: Boolean = false,
     val qqIntegrationMode: QqIntegrationMode = QqIntegrationMode.LSPOSED,
     val wechatIntegrationMode: WechatIntegrationMode = WechatIntegrationMode.DISABLED,
     val qqOverlayTriggerMode: OverlayTriggerMode = OverlayTriggerMode.FLOATING_BALL,

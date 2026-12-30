@@ -30,6 +30,7 @@ data class SharedPanelSnapshot(
     val columns: Int,
     val revision: Long,
     val packs: List<SharedPanelPack>,
+    val packScrubEnabled: Boolean = false,
 )
 
 class PanelFileLease(

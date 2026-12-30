@@ -67,6 +67,7 @@ fun SettingsScreen(
     }
     var commitMessage by remember(current) { mutableStateOf(current.commitMessage) }
     var qqPanelColumns by remember(current) { mutableStateOf(current.qqPanelColumns) }
+    var qqPanelPackScrubEnabled by remember(current) { mutableStateOf(current.qqPanelPackScrubEnabled) }
     var newToken by remember { mutableStateOf("") }
     val diagnosticExportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/zip"),
@@ -281,6 +282,26 @@ fun SettingsScreen(
                     valueRange = 3f..8f,
                     steps = 4,
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f).padding(end = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text("底栏拖动快选表情包", style = MaterialTheme.typography.bodyLarge)
+                        HelpTooltipButton(
+                            "开启后在底部表情包栏按住左右拖动，可按从左到右相对位置快速切换全部表情包（含折叠区，折叠包带灰色遮罩），伴随缩放动效与振动反馈。",
+                        )
+                    }
+                    Switch(
+                        checked = qqPanelPackScrubEnabled,
+                        onCheckedChange = { qqPanelPackScrubEnabled = it },
+                    )
+                }
                 Text("同时作用于 QQ LSPosed 面板与无障碍悬浮窗面板。")
             }
         }
@@ -297,6 +318,7 @@ fun SettingsScreen(
                             backgroundSyncIntervalMinutes = backgroundInterval.toIntOrNull() ?: -1,
                             commitMessage = commitMessage,
                             qqPanelColumns = qqPanelColumns,
+                            qqPanelPackScrubEnabled = qqPanelPackScrubEnabled,
                         ),
                     )
                 },
