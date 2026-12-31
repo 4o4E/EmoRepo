@@ -22,6 +22,8 @@ import top.e404.emorepo.diagnostics.TelemetryCategories
 import top.e404.emorepo.diagnostics.TelemetryOutcomes
 import top.e404.emorepo.diagnostics.TelemetryReporter
 import top.e404.emorepo.git.GitSyncScheduler
+import top.e404.emorepo.protocol.usage.FrecencyScorer
+import top.e404.emorepo.protocol.usage.UsageKey
 import top.e404.emorepo.repository.EmoticonRepository
 import top.e404.emorepo.repository.EmoticonPack
 import top.e404.emorepo.repository.ImportCandidate
@@ -30,6 +32,8 @@ import top.e404.emorepo.repository.ManagementBatchResult
 import top.e404.emorepo.repository.ManagementItemResult
 import top.e404.emorepo.repository.ManagementStatus
 import top.e404.emorepo.repository.RecentUsageRepository
+import top.e404.emorepo.repository.UsageHistoryRepository
+import top.e404.emorepo.protocol.version.VersionJsonCodec
 import top.e404.emorepo.repository.readImportBytes
 
 class EmoRepoContentProvider : ContentProvider() {
@@ -272,8 +276,14 @@ class EmoRepoContentProvider : ContentProvider() {
             ?: throw IllegalArgumentException("表情不存在：$packId/$itemId")
         val appContext = requireNotNull(context).applicationContext
         val settings = SettingsStore(appContext).load()
+        if (settings.recordUsageHistory && repository.readProtocolVersion() < VersionJsonCodec.CURRENT_PROTOCOL_VERSION) {
+            repository.upgradeProtocolIfNeeded()
+        }
         RecentUsageRepository(root, settings.deviceId, settings.recentMaximumRecords)
             .recordUse(packId, record.name, usedAt)
+        if (settings.recordUsageHistory) {
+            UsageHistoryRepository(root, settings.deviceId).recordUse(packId, record.name, usedAt)
+        }
         DiagnosticLogger.debug("provider", "recent_usage_recorded")
         TelemetryReporter.record(
             category = TelemetryCategories.QQ_HOOK,
@@ -455,6 +465,8 @@ class EmoRepoContentProvider : ContentProvider() {
             EmoRepoIpcContract.COLUMN_PANEL_COLUMNS,
             EmoRepoIpcContract.COLUMN_QQ_INTEGRATION_MODE,
             EmoRepoIpcContract.COLUMN_PANEL_SCRUB_WIDTH_PERCENT,
+            EmoRepoIpcContract.COLUMN_QQ_INPUT_SUGGESTION_ENABLED,
+            EmoRepoIpcContract.COLUMN_SORT_BY_FREQUENCY,
         ),
         1,
     ).apply {
@@ -464,6 +476,8 @@ class EmoRepoContentProvider : ContentProvider() {
                 settings.qqPanelColumns,
                 settings.qqIntegrationMode.name,
                 settings.qqPanelScrubWidthPercent,
+                if (settings.qqInputSuggestionEnabled) 1 else 0,
+                if (settings.effectiveSortByFrequency) 1 else 0,
             ),
         )
     }
@@ -538,6 +552,7 @@ class EmoRepoContentProvider : ContentProvider() {
         require(offset >= 0) { "offset 不能小于 0" }
         require(limit in 1..EmoRepoIpcContract.MAXIMUM_PAGE_SIZE) { "limit 必须为 1..200" }
         return MatrixCursor(ITEM_COLUMNS).apply {
+            val settings = SettingsStore(requireNotNull(context).applicationContext).load()
             val items = when (packId) {
                 EmoRepoIpcContract.VIRTUAL_RECENT_PACK_ID -> resolveRecentItems(repository.listPacks())
                 EmoRepoIpcContract.VIRTUAL_RECENTLY_ADDED_PACK_ID -> {
@@ -546,8 +561,15 @@ class EmoRepoContentProvider : ContentProvider() {
                         repository.imageFile(item.packId, item.record.name).isFile
                     }
                 }
-                else -> repository.getPack(packId).records.map { record ->
-                    VirtualPanelItem(packId, record)
+                else -> {
+                    val records = repository.getPack(packId).records
+                    val ordered = if (settings.effectiveSortByFrequency) {
+                        val scores = UsageHistoryRepository(root, settings.deviceId).computeScores()
+                        FrecencyScorer.rankPackRecords(packId, records, scores)
+                    } else {
+                        records
+                    }
+                    ordered.map { record -> VirtualPanelItem(packId, record) }
                 }
             }
             items.drop(offset).take(limit).forEach { item ->
@@ -560,6 +582,7 @@ class EmoRepoContentProvider : ContentProvider() {
                         mimeType(record.ext),
                         if (isAnimated(file, record.ext)) 1 else 0,
                         item.packId,
+                        record.label,
                     ),
                 )
             }
@@ -568,6 +591,22 @@ class EmoRepoContentProvider : ContentProvider() {
 
     private fun resolveRecentItems(packs: List<EmoticonPack>): List<VirtualPanelItem> {
         val settings = SettingsStore(requireNotNull(context).applicationContext).load()
+        if (settings.effectiveSortByFrequency) {
+            if (settings.recentMaximumRecords <= 0) return emptyList()
+            val scores = UsageHistoryRepository(root, settings.deviceId).computeScores()
+            val candidates = packs.flatMap { pack ->
+                pack.records.mapNotNull { record ->
+                    if (!repository.imageFile(pack.name, record.name).isFile) null
+                    else VirtualPanelItem(pack.name, record)
+                }
+            }
+            return FrecencyScorer.rankFrequentItems(
+                items = candidates,
+                keyOf = { item -> UsageKey(item.packId, item.record.name) },
+                scores = scores,
+                limit = settings.recentMaximumRecords,
+            )
+        }
         val byName = packs.associateBy { it.name }
         return RecentUsageRepository(root, settings.deviceId, settings.recentMaximumRecords)
             .readMerged()
@@ -654,6 +693,7 @@ class EmoRepoContentProvider : ContentProvider() {
             EmoRepoIpcContract.COLUMN_MIME_TYPE,
             EmoRepoIpcContract.COLUMN_ANIMATED,
             EmoRepoIpcContract.COLUMN_SOURCE_PACK_ID,
+            EmoRepoIpcContract.COLUMN_LABEL,
         )
         val URI_MATCHER = UriMatcher(UriMatcher.NO_MATCH).apply {
             addURI(EmoRepoIpcContract.AUTHORITY, EmoRepoIpcContract.PATH_REVISION, MATCH_REVISION)

@@ -5,7 +5,7 @@
 ## 文档列表
 
 1. [`architecture.md`](architecture.md)：产品范围、进程与模块边界、Android 私有存储、受控 `ContentProvider` IPC 与后台调度。
-2. [`protocol.md`](protocol.md)：仓库目录、根目录 `index.jsonl`、包内 `index.jsonl` 与设备最近使用 CSV 协议。
+2. [`protocol.md`](protocol.md)：仓库目录、`__emorepo_version.json` 协议版本与自动升级、根目录与包内 `index.jsonl`（含单张表情 `label`）、设备最近使用 CSV 与使用明细/月度聚合统计协议。
 3. [`git-sync.md`](git-sync.md)：HTTPS 认证、双锁隔离、立刻本地提交与 10 秒防抖推送、固定 commit SHA 推送、三方冲突合并、失败系统通知与本地浅历史空间维护。
 4. [`app-ui.md`](app-ui.md)：Compose Material 3 页面导航、四步引导、表情管理与草稿编辑、全屏预览、无损缩略图缓存与原子持久化。
 5. [`qq-lsposed.md`](qq-lsposed.md)：独立 QQ LSPosed 动态符号定位、共享表情面板渲染、原文件与首帧缓存、表情发送与反向导入。

@@ -48,6 +48,7 @@ internal object QqSessionTracker {
                         if (fallbackContact?.activity in removedActivities) fallbackContact = null
                     }
                     EmoRepoPanelDialog.dismissCurrent()
+                    QqInputSuggestionController.dismiss()
                 }
             },
         )

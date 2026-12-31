@@ -2,11 +2,16 @@ package top.e404.emorepo.git
 
 import java.nio.charset.StandardCharsets
 import top.e404.emorepo.protocol.ProtocolException
+import top.e404.emorepo.protocol.ProtocolNames
 import top.e404.emorepo.protocol.index.EmoticonRecord
 import top.e404.emorepo.protocol.index.IndexJsonlCodec
 import top.e404.emorepo.protocol.pack.PackIndexRecord
 import top.e404.emorepo.protocol.pack.RootIndexJsonlCodec
 import top.e404.emorepo.protocol.recent.RecentCsvCodec
+import top.e404.emorepo.protocol.usage.UsageDeviceHistory
+import top.e404.emorepo.protocol.usage.UsageHistoryCodec
+import top.e404.emorepo.protocol.version.ProtocolVersion
+import top.e404.emorepo.protocol.version.VersionJsonCodec
 
 data class ConflictResolution(
     val content: ByteArray?,
@@ -20,9 +25,18 @@ object ProtocolConflictResolver {
         local: ByteArray?,
         remote: ByteArray?,
     ): ConflictResolution = when {
+        path == ProtocolNames.VERSION_FILE_NAME || path == ProtocolNames.LEGACY_VERSION_FILE_NAME ->
+            resolveVersion(base, local, remote)
         path == "index.jsonl" -> resolveRootIndex(path, base, local, remote)
+        path.startsWith("${ProtocolNames.USAGE_DIRECTORY_NAME}/") && path.endsWith(".jsonl") ->
+            resolveUsage(base, local, remote)
         path.endsWith("/index.jsonl") -> resolveIndex(path, base, local, remote)
-        path.startsWith("recent/") && path.endsWith(".csv") -> resolveRecent(base, local, remote)
+        path.endsWith(".csv") && path.substringBefore('/') in setOf(
+            ProtocolNames.RECENT_DIRECTORY_NAME,
+            ProtocolNames.LEGACY_RECENT_DIRECTORY_NAME,
+        ) -> resolveRecent(base, local, remote)
+        path.startsWith("${ProtocolNames.LEGACY_USAGE_DIRECTORY_NAME}/") && path.endsWith(".jsonl") ->
+            resolveUsage(base, local, remote)
         path.substringAfterLast('.').lowercase() in IndexJsonlCodec.supportedExtensions ->
             resolveImage(path, base, local, remote)
         else -> throw ProtocolException("无法自动解决非协议文件冲突: $path")
@@ -138,6 +152,7 @@ object ProtocolConflictResolver {
             ext = chooseField(base?.ext, local.ext, remote.ext),
             time = maxOf(local.time, remote.time),
             icon = chooseField(base?.icon, local.icon, remote.icon),
+            label = chooseField(base?.label, local.label, remote.label),
         )
     }
 
@@ -170,6 +185,21 @@ object ProtocolConflictResolver {
         else -> local
     }
 
+    private fun resolveVersion(
+        baseBytes: ByteArray?,
+        localBytes: ByteArray?,
+        remoteBytes: ByteArray?,
+    ): ConflictResolution {
+        val baseVersion = decodeVersion(baseBytes)
+        val localVersion = decodeVersion(localBytes)
+        val remoteVersion = decodeVersion(remoteBytes)
+        val merged = maxOf(baseVersion, localVersion, remoteVersion)
+        VersionJsonCodec.requireSupported(merged)
+        return ConflictResolution(
+            VersionJsonCodec.encode(ProtocolVersion(merged)).toByteArray(StandardCharsets.UTF_8),
+        )
+    }
+
     private fun resolveRecent(
         baseBytes: ByteArray?,
         localBytes: ByteArray?,
@@ -181,6 +211,20 @@ object ProtocolConflictResolver {
             decodeRecent(localBytes) + decodeRecent(remoteBytes),
         )
         return ConflictResolution(RecentCsvCodec.encode(merged).toByteArray(StandardCharsets.UTF_8))
+    }
+
+    private fun resolveUsage(
+        baseBytes: ByteArray?,
+        localBytes: ByteArray?,
+        remoteBytes: ByteArray?,
+    ): ConflictResolution {
+        // 严格校验三方均为合法 usage JSONL，按单设备幂等规则合并（event 并集去重、month 取较大值）。
+        decodeUsage(baseBytes)
+        val merged = UsageHistoryCodec.mergeConflict(
+            decodeUsage(localBytes),
+            decodeUsage(remoteBytes),
+        )
+        return ConflictResolution(UsageHistoryCodec.encode(merged).toByteArray(StandardCharsets.UTF_8))
     }
 
     private fun resolveImage(
@@ -208,6 +252,14 @@ object ProtocolConflictResolver {
     private fun decodeRecent(bytes: ByteArray?) =
         if (bytes == null) emptyList()
         else RecentCsvCodec.decode(String(bytes, StandardCharsets.UTF_8))
+
+    private fun decodeUsage(bytes: ByteArray?): UsageDeviceHistory =
+        if (bytes == null) UsageDeviceHistory()
+        else UsageHistoryCodec.decode(String(bytes, StandardCharsets.UTF_8))
+
+    private fun decodeVersion(bytes: ByteArray?): Int =
+        if (bytes == null) VersionJsonCodec.IMPLICIT_LEGACY_VERSION
+        else VersionJsonCodec.decode(String(bytes, StandardCharsets.UTF_8)).version
 
     private fun ByteArray?.contentEqualsNullable(other: ByteArray?): Boolean = when {
         this == null -> other == null

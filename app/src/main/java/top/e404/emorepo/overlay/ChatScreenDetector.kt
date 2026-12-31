@@ -6,6 +6,12 @@ import android.view.accessibility.AccessibilityWindowInfo
 import top.e404.emorepo.config.QQ_PACKAGE_NAME
 import top.e404.emorepo.config.WECHAT_PACKAGE_NAME
 
+internal data class QqChatInputAnchor(
+    val chatWindowBounds: Rect,
+    val inputBounds: Rect,
+    val text: String,
+)
+
 internal data class ChatUiNodeSnapshot(
     val className: String,
     val contentDescription: String,
@@ -117,6 +123,98 @@ internal object ChatScreenDetector {
             )
         }
         return false
+    }
+
+    /**
+     * 查找 QQ 聊天窗口底部的可编辑输入框节点：返回其文本与屏幕坐标，供无障碍输入联想候选条精准贴合。
+     * 若提供 clearTextAction=true，则同时尝试以 ACTION_SET_TEXT 清空该输入框。
+     */
+    fun findQqChatInputAnchor(
+        windows: List<AccessibilityWindowInfo>?,
+        windowClassById: Map<Int, String> = emptyMap(),
+        lastWindowClassName: String? = null,
+        clearText: Boolean = false,
+    ): QqChatInputAnchor? {
+        if (windows.isNullOrEmpty()) return null
+        val candidates = TargetWindowLocator.fromAccessibilityWindows(windows)
+        val targetAppWindows = candidates.filter {
+            it.packageName == QQ_PACKAGE_NAME && it.isApplicationWindow && it.width > 0 && it.height > 0
+        }
+        val chatWindow = TargetWindowLocator.selectChatWindow(candidates, QQ_PACKAGE_NAME) ?: return null
+        val focusedWindow = targetAppWindows.firstOrNull { it.focused || it.active }
+        val chatWindowClass = windowClassById[chatWindow.windowId]
+        val focusedWindowClass = focusedWindow?.let { windowClassById[it.windowId] }
+        if (isKnownNonChatActivity(chatWindowClass) || isKnownNonChatActivity(focusedWindowClass)) return null
+        if (chatWindowClass == null && focusedWindowClass == null && isKnownNonChatActivity(lastWindowClassName)) {
+            return null
+        }
+
+        val targetWinInfo = windows.firstOrNull { it.id == chatWindow.windowId } ?: return null
+        val root = runCatching { targetWinInfo.root }.getOrNull() ?: return null
+        val minInputTop = chatWindow.top + (chatWindow.height * 0.25f).toInt()
+        val rect = Rect()
+        val queue = ArrayDeque<AccessibilityNodeInfo>(64)
+        queue.addLast(root)
+        var bestNode: AccessibilityNodeInfo? = null
+        var bestBounds: Rect? = null
+        var visited = 0
+        try {
+            while (queue.isNotEmpty() && visited < MAX_TRAVERSAL_NODES) {
+                val current = queue.removeFirst()
+                visited++
+                var keepCurrent = false
+                try {
+                    current.getBoundsInScreen(rect)
+                    val cls = current.className?.toString().orEmpty()
+                    val isEdit = current.isEditable || cls.endsWith("EditText")
+                    if (
+                        isEdit &&
+                        rect.bottom > minInputTop &&
+                        rect.width() > 0 &&
+                        rect.height() > 0
+                    ) {
+                        val better = bestBounds == null ||
+                            current.isFocused ||
+                            rect.bottom > bestBounds!!.bottom
+                        if (better) {
+                            bestNode?.takeIf { it !== root }?.let { runCatching { it.recycle() } }
+                            bestNode = current
+                            bestBounds = Rect(rect)
+                            keepCurrent = true
+                        }
+                    }
+                    val childCount = current.childCount
+                    for (i in 0 until childCount) {
+                        if (visited + queue.size >= MAX_TRAVERSAL_NODES) break
+                        val child = runCatching { current.getChild(i) }.getOrNull() ?: continue
+                        queue.addLast(child)
+                    }
+                } finally {
+                    if (!keepCurrent && current !== root) runCatching { current.recycle() }
+                }
+            }
+            val foundNode = bestNode ?: return null
+            val foundBounds = bestBounds ?: return null
+            val text = foundNode.text?.toString().orEmpty()
+            if (clearText) {
+                val args = android.os.Bundle().apply {
+                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
+                }
+                runCatching { foundNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) }
+            }
+            return QqChatInputAnchor(
+                chatWindowBounds = Rect(chatWindow.left, chatWindow.top, chatWindow.right, chatWindow.bottom),
+                inputBounds = foundBounds,
+                text = text,
+            )
+        } finally {
+            while (queue.isNotEmpty()) {
+                val remaining = queue.removeFirst()
+                if (remaining !== root && remaining !== bestNode) runCatching { remaining.recycle() }
+            }
+            bestNode?.takeIf { it !== root }?.let { runCatching { it.recycle() } }
+            runCatching { root.recycle() }
+        }
     }
 
     /**

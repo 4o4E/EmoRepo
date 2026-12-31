@@ -15,7 +15,8 @@ class RecentUsageRepository(
     val maximumRecords: Int = DEFAULT_MAXIMUM_RECORDS,
 ) {
     private val root = rootDirectory.canonicalFile
-    private val recentDirectory = File(root, RECENT_DIRECTORY_NAME)
+    private val layout = RepositoryProtocolLayout(root)
+    private val recentDirectory: File get() = layout.recentDirectory
     private val lock = RepositoryLocks.forMutation(root)
 
     init {
@@ -27,19 +28,10 @@ class RecentUsageRepository(
 
     fun readCurrentDevice(): List<RecentUsageRecord> = readRecentWithFallback(
         cacheKey(deviceId),
-    ) { readDeviceFileSnapshot(deviceFile(deviceId)) }
+    ) { layout.recentForDevice(deviceId) }
 
     fun readMerged(): List<RecentUsageRecord> = readRecentWithFallback(mergedCacheKey()) {
-        if (!recentDirectory.exists()) return@readRecentWithFallback emptyList()
-        val records = recentDirectory.listFiles()
-            .orEmpty()
-            .filter { it.isFile && it.extension.equals("csv", ignoreCase = true) }
-            .sortedBy { it.name }
-            .flatMap { file ->
-                validateDeviceId(file.nameWithoutExtension)
-                readDeviceFileSnapshot(file)
-            }
-        RecentCsvCodec.merge(records)
+        RecentCsvCodec.merge(layout.recentByDevice().values.flatten())
     }
 
     fun trimCurrentDevice() = lock.withLock {
@@ -154,15 +146,6 @@ class RecentUsageRepository(
         return RecentCsvCodec.decode(AtomicFileStore.readText(file))
     }
 
-    private fun readDeviceFileSnapshot(file: File): List<RecentUsageRecord> {
-        if (!file.exists() && !File(file.parentFile, ".${file.name}.emorepo-backup").exists() &&
-            !File(file.parentFile, ".${file.name}.emorepo-new").exists()
-        ) {
-            return emptyList()
-        }
-        return RecentCsvCodec.decode(AtomicFileStore.readSnapshotText(file))
-    }
-
     private fun writeDeviceFile(file: File, records: Collection<RecentUsageRecord>) {
         recentDirectory.mkdirs()
         if (!recentDirectory.isDirectory) {
@@ -198,7 +181,6 @@ class RecentUsageRepository(
     companion object {
         private val recentSnapshots = ConcurrentHashMap<String, List<RecentUsageRecord>>()
         const val DEFAULT_MAXIMUM_RECORDS = 30
-        private const val RECENT_DIRECTORY_NAME = "recent"
         fun generateDeviceId(random: SecureRandom = SecureRandom()): String {
             val bytes = ByteArray(4).also(random::nextBytes)
             return "android-" + bytes.joinToString("") { byte ->

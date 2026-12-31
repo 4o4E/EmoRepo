@@ -205,6 +205,7 @@ dependencies {
     implementation("io.coil-kt.coil3:coil-gif:3.4.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     implementation("sh.calvin.reorderable:reorderable:3.1.0")
+    implementation("io.github.biezhi:TinyPinyin:2.0.3.RELEASE")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 

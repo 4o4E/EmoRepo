@@ -74,10 +74,10 @@ flowchart LR
 ### 受控 `ContentProvider` IPC（面向 QQ 进程）
 
 - **调用方校验**：每次调用必须校验 `Binder.getCallingUid()` 对应包名，只允许 EmoRepo 自身和受支持 QQ 包，并对 QQ 包校验签名证书摘要。
-- **查询（`query`）**：分页返回表情包（含只读虚拟包「最近使用」「最近添加」与可写标记）、表情元数据、面板列数与 QQ 接入模式。
+- **查询（`query`）**：分页返回表情包（含只读虚拟包「常用表情」「最近添加」与可写标记）、表情元数据（含 `label` 与按排序开关计算的展示顺序）、面板列数、底栏滑动条宽度、QQ 接入模式及「输入联想表情」开关。
 - **读图（`openFile`）**：只读返回原图 `ParcelFileDescriptor`。
 - **受控写调用（`call`）**：
-  - `record_use`：QQ 发送成功后写本设备最近使用并调度同步。
+  - `record_use`：QQ 发送成功后写本设备最近使用（以及开启「记录使用明细」时写入 `__emorepo_usage/<device-id>.jsonl`）并调度同步。
   - `import_item` / `import_items`：接收最多 50 个原图文件描述符，按 64 MiB 单文件 / 256 MiB 批次逐项有界读取导入，成功后发布仓库变更通知并调度同步。
   - `get_qq_locator_cache` / `put_qq_locator_cache`：按规则版本、QQ 版本码和 APK 指纹读写符号定位缓存。
   - `append_diagnostic_log`：限流接收 QQ 进程脱敏诊断日志并由主进程统一落盘/上报。

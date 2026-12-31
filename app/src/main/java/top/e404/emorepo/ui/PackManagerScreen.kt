@@ -97,8 +97,21 @@ fun PackManagerScreen(
     var pendingImport by remember { mutableStateOf<PendingImport?>(null) }
     val itemRootBounds = remember(packName) { mutableStateMapOf<String, Rect>() }
     val selected = selectedNames.toSet()
+    val sortByFrequency = state.settings.effectiveSortByFrequency
     val recordsByMd5 = pack.records.associateBy { it.md5 }
-    val displayedRecords = if (editing) draftOrder.mapNotNull(recordsByMd5::get) else pack.records
+    val sortedRecords = remember(pack, sortByFrequency, state.usageScores) {
+        state.displayedPackRecords(pack)
+    }
+    val displayedRecords = if (editing) {
+        if (sortByFrequency) {
+            val remaining = draftOrder.toHashSet()
+            sortedRecords.filter { it.md5 in remaining }
+        } else {
+            draftOrder.mapNotNull(recordsByMd5::get)
+        }
+    } else {
+        sortedRecords
+    }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) pendingImport = PendingImport(packName, uris)
     }
@@ -126,6 +139,7 @@ fun PackManagerScreen(
         records = displayedRecords,
         selected = selected,
         editing = editing,
+        manualReorderEnabled = !sortByFrequency,
         showBackButton = showBackButton,
         onBack = { if (editing) cancelEditing() else onBack() },
         onEdit = ::enterEditing,
@@ -145,19 +159,21 @@ fun PackManagerScreen(
         onSelectionChange = { selectedNames = it.toList() },
         onItemBoundsChanged = { md5, rect -> itemRootBounds[md5] = rect },
         onReorder = { fromMd5, toMd5 ->
-            val fromIdx = draftOrder.indexOf(fromMd5)
-            val toIdx = draftOrder.indexOf(toMd5)
-            if (fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx) {
-                draftOrder = movePackItem(draftOrder, fromIdx, toIdx)
+            if (!sortByFrequency) {
+                val fromIdx = draftOrder.indexOf(fromMd5)
+                val toIdx = draftOrder.indexOf(toMd5)
+                if (fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx) {
+                    draftOrder = movePackItem(draftOrder, fromIdx, toIdx)
+                }
             }
         },
         onPreview = { record ->
-            val page = pack.records.indexOfFirst { it.md5 == record.md5 }
+            val page = sortedRecords.indexOfFirst { it.md5 == record.md5 }
             if (page >= 0) {
                 onOpenPreview(
                     ActivePreviewRequest(
                         packName = packName,
-                        records = pack.records,
+                        records = sortedRecords,
                         initialPage = page,
                         sourceBoundsInRoot = { md5 -> itemRootBounds[md5] },
                     ),
@@ -168,8 +184,10 @@ fun PackManagerScreen(
         onDelete = { deleteDialog = true },
         onMove = { choosingTarget = true },
         onMoveToFront = {
-            draftOrder = moveSelectedToFront(draftOrder, selected)
-            selectedNames = emptyList()
+            if (!sortByFrequency) {
+                draftOrder = moveSelectedToFront(draftOrder, selected)
+                selectedNames = emptyList()
+            }
         },
     )
 
@@ -331,6 +349,7 @@ private fun PackManager(
     records: List<EmoticonRecord>,
     selected: Set<String>,
     editing: Boolean,
+    manualReorderEnabled: Boolean,
     showBackButton: Boolean,
     onBack: () -> Unit,
     onEdit: () -> Unit,
@@ -419,7 +438,12 @@ private fun PackManager(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = if (editing) "长按表情拖动排序，长按角标连续多选" else "共 ${pack.records.size} 张表情",
+                        text = when {
+                            editing && manualReorderEnabled -> "长按表情拖动排序，长按角标连续多选"
+                            editing -> "已开启常用排序，暂不支持手动排序；长按角标可连续多选"
+                            !manualReorderEnabled -> "共 ${pack.records.size} 张表情 · 按常用度排序"
+                            else -> "共 ${pack.records.size} 张表情"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -531,14 +555,18 @@ private fun PackManager(
                         itemsIndexed(records, key = { _, record -> record.md5 }) { index, record ->
                             val isSelected = record.md5 in selected
                             ReorderableItem(reorderState, key = record.md5) { isDragging ->
-                                val dragModifier = Modifier.longPressDraggableHandle(
-                                    onDragStarted = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
-                                    },
-                                    onDragStopped = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.GestureEnd)
-                                    },
-                                )
+                                val dragModifier = if (manualReorderEnabled) {
+                                    Modifier.longPressDraggableHandle(
+                                        onDragStarted = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
+                                        },
+                                        onDragStopped = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.GestureEnd)
+                                        },
+                                    )
+                                } else {
+                                    Modifier
+                                }
                                 EmoticonTileCard(
                                     packName = pack.name,
                                     record = record,
@@ -570,6 +598,7 @@ private fun PackManager(
         if (editing) {
             PackEditBottomBar(
                 hasSelection = selected.isNotEmpty(),
+                canMoveToFront = manualReorderEnabled && selected.isNotEmpty(),
                 canMove = selected.isNotEmpty() && state.packs.size > 1,
                 onMoveToFront = onMoveToFront,
                 onMove = onMove,
@@ -656,6 +685,7 @@ private fun EmoticonTileCard(
 @Composable
 private fun PackEditBottomBar(
     hasSelection: Boolean,
+    canMoveToFront: Boolean,
     canMove: Boolean,
     onMoveToFront: () -> Unit,
     onMove: () -> Unit,
@@ -680,7 +710,7 @@ private fun PackEditBottomBar(
             BottomActionButton(
                 icon = SettingsIcons.PinTop,
                 label = "置顶",
-                enabled = hasSelection,
+                enabled = canMoveToFront,
                 onClick = onMoveToFront,
                 modifier = Modifier.weight(1f),
             )

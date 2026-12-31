@@ -10,6 +10,11 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.ScrollScope
+import androidx.compose.foundation.gestures.TargetedFlingBehavior
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -18,6 +23,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -30,6 +39,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -46,6 +56,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import top.e404.emorepo.protocol.index.EmoticonRecord
 
@@ -70,6 +81,8 @@ data object QqBotSettingsRoute
 @Serializable
 data object QqBotAdvancedRoute
 
+private const val SETTINGS_PAGE = 0
+private const val PACKS_PAGE = 1
 private const val NAV_ANIMATION_DURATION_MS = 220
 private val WIDE_SCREEN_BREAKPOINT = 720.dp
 
@@ -105,6 +118,10 @@ fun EmoRepoApp() {
     val context = LocalContext.current
     val state = rememberEmoRepoState()
     val navController = rememberNavController()
+    val pagerState = rememberPagerState(initialPage = PACKS_PAGE) { 2 }
+    val pagerScope = rememberCoroutineScope()
+    val openSettings: () -> Unit = { pagerScope.launch { pagerState.animateScrollToPage(SETTINGS_PAGE) } }
+    val closeSettings: () -> Unit = { pagerScope.launch { pagerState.animateScrollToPage(PACKS_PAGE) } }
     var activePreview by remember { mutableStateOf<ActivePreviewRequest?>(null) }
     var wideSelectedPack by rememberSaveable { mutableStateOf<String?>(null) }
     var wideSettingsDetail by rememberSaveable { mutableStateOf(SettingsDetailPane.QQ_INTEGRATION) }
@@ -146,6 +163,11 @@ fun EmoRepoApp() {
                 val isWideScreen = maxWidth >= WIDE_SCREEN_BREAKPOINT
                 val homeLeftPaneWidth = (maxWidth * 0.38f).coerceIn(300.dp, 420.dp)
                 val settingsLeftPaneWidth = (maxWidth * 0.44f).coerceIn(340.dp, 460.dp)
+                val settingsSwipeThreshold = if (isWideScreen) {
+                    minOf(homeLeftPaneWidth, settingsLeftPaneWidth) / maxWidth / 2f
+                } else {
+                    0.3f
+                }
 
                 NavHost(
                     navController = navController,
@@ -165,56 +187,129 @@ fun EmoRepoApp() {
                     },
                 ) {
                     composable<PackListRoute> {
-                        NavPageSurface {
-                            if (!isWideScreen) {
-                                PackListScreen(
-                                    state = state,
-                                    onOpenSettings = { navController.safeNavigate(SettingsRoute) },
-                                    onOpenPack = { packName ->
-                                        wideSelectedPack = packName
-                                        state.preloadPack(packName)
-                                        navController.safeNavigate(PackRoute(packName))
-                                    },
-                                )
-                            } else {
-                                val orderedPacks = remember(state.packs) {
-                                    orderPacksCollapsedLast(state.packs)
-                                }
-                                val resolvedPackName = wideSelectedPack
-                                    ?.takeIf { selected -> orderedPacks.any { it.name == selected } }
-                                    ?: orderedPacks.firstOrNull()?.name
-                                Row(Modifier.fillMaxSize()) {
-                                    Box(Modifier.width(homeLeftPaneWidth).fillMaxHeight()) {
+                        BackHandler(enabled = pagerState.settledPage == SETTINGS_PAGE) { closeSettings() }
+                        HorizontalPager(
+                            state = pagerState,
+                            modifier = Modifier.fillMaxSize(),
+                            userScrollEnabled = activePreview == null,
+                            flingBehavior = settingsPageFlingBehavior(pagerState, settingsSwipeThreshold),
+                        ) { page ->
+                            if (page == PACKS_PAGE) {
+                                NavPageSurface {
+                                    if (!isWideScreen) {
                                         PackListScreen(
                                             state = state,
-                                            selectedPackName = resolvedPackName,
-                                            onOpenSettings = { navController.safeNavigate(SettingsRoute) },
+                                            onOpenSettings = openSettings,
                                             onOpenPack = { packName ->
                                                 wideSelectedPack = packName
                                                 state.preloadPack(packName)
+                                                navController.safeNavigate(PackRoute(packName))
                                             },
                                         )
-                                    }
-                                    VerticalDivider(
-                                        thickness = 0.5.dp,
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                                    )
-                                    Box(Modifier.weight(1f).fillMaxHeight()) {
-                                        if (resolvedPackName != null) {
-                                            PackManagerScreen(
-                                                state = state,
-                                                packName = resolvedPackName,
-                                                showBackButton = false,
-                                                onBack = {},
-                                                onOpenPreview = { request -> activePreview = request },
-                                            )
-                                        } else {
-                                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                                Text(
-                                                    text = "在左侧选择或新建表情包",
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    } else {
+                                        val orderedPacks = remember(state.packs) {
+                                            orderPacksCollapsedLast(state.packs)
+                                        }
+                                        val resolvedPackName = wideSelectedPack
+                                            ?.takeIf { selected -> orderedPacks.any { it.name == selected } }
+                                            ?: orderedPacks.firstOrNull()?.name
+                                        Row(Modifier.fillMaxSize()) {
+                                            Box(Modifier.width(homeLeftPaneWidth).fillMaxHeight()) {
+                                                PackListScreen(
+                                                    state = state,
+                                                    selectedPackName = resolvedPackName,
+                                                    onOpenSettings = openSettings,
+                                                    onOpenPack = { packName ->
+                                                        wideSelectedPack = packName
+                                                        state.preloadPack(packName)
+                                                    },
                                                 )
+                                            }
+                                            VerticalDivider(
+                                                thickness = 0.5.dp,
+                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                            )
+                                            Box(Modifier.weight(1f).fillMaxHeight().retainHorizontalDrag()) {
+                                                if (resolvedPackName != null) {
+                                                    PackManagerScreen(
+                                                        state = state,
+                                                        packName = resolvedPackName,
+                                                        showBackButton = false,
+                                                        onBack = {},
+                                                        onOpenPreview = { request -> activePreview = request },
+                                                    )
+                                                } else {
+                                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                                        Text(
+                                                            text = "在左侧选择或新建表情包",
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                NavPageSurface {
+                                    if (!isWideScreen) {
+                                        SettingsScreen(
+                                            state = state,
+                                            onBack = closeSettings,
+                                            onOpenQqIntegration = { navController.safeNavigate(QqIntegrationRoute) },
+                                            onOpenWechatIntegration = { navController.safeNavigate(WechatIntegrationRoute) },
+                                            onOpenQqBotSettings = { navController.safeNavigate(QqBotSettingsRoute) },
+                                        )
+                                    } else {
+                                        BackHandler(enabled = pagerState.settledPage == SETTINGS_PAGE && wideSettingsDetail == SettingsDetailPane.QQ_BOT_ADVANCED) {
+                                            wideSettingsDetail = SettingsDetailPane.QQ_BOT
+                                        }
+                                        Row(Modifier.fillMaxSize()) {
+                                            Box(Modifier.width(settingsLeftPaneWidth).fillMaxHeight()) {
+                                                SettingsScreen(
+                                                    state = state,
+                                                    selectedDetail = wideSettingsDetail,
+                                                    onBack = closeSettings,
+                                                    onOpenQqIntegration = {
+                                                        wideSettingsDetail = SettingsDetailPane.QQ_INTEGRATION
+                                                    },
+                                                    onOpenWechatIntegration = {
+                                                        wideSettingsDetail = SettingsDetailPane.WECHAT_INTEGRATION
+                                                    },
+                                                    onOpenQqBotSettings = {
+                                                        wideSettingsDetail = SettingsDetailPane.QQ_BOT
+                                                    },
+                                                )
+                                            }
+                                            VerticalDivider(
+                                                thickness = 0.5.dp,
+                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                            )
+                                            Box(Modifier.weight(1f).fillMaxHeight().retainHorizontalDrag()) {
+                                                when (wideSettingsDetail) {
+                                                    SettingsDetailPane.QQ_INTEGRATION -> QqIntegrationSettingsScreen(
+                                                        state = state,
+                                                        showBackButton = false,
+                                                        onBack = {},
+                                                    )
+                                                    SettingsDetailPane.WECHAT_INTEGRATION -> WechatIntegrationSettingsScreen(
+                                                        state = state,
+                                                        showBackButton = false,
+                                                        onBack = {},
+                                                    )
+                                                    SettingsDetailPane.QQ_BOT -> QqBotSettingsScreen(
+                                                        state = state,
+                                                        showBackButton = false,
+                                                        onBack = {},
+                                                        onOpenAdvanced = {
+                                                            wideSettingsDetail = SettingsDetailPane.QQ_BOT_ADVANCED
+                                                        },
+                                                    )
+                                                    SettingsDetailPane.QQ_BOT_ADVANCED -> QqBotAdvancedSettingsScreen(
+                                                        onBack = { wideSettingsDetail = SettingsDetailPane.QQ_BOT },
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -234,67 +329,10 @@ fun EmoRepoApp() {
                         }
                     }
                     composable<SettingsRoute> {
-                        NavPageSurface {
-                            if (!isWideScreen) {
-                                SettingsScreen(
-                                    state = state,
-                                    onBack = { navController.safePopBack() },
-                                    onOpenQqIntegration = { navController.safeNavigate(QqIntegrationRoute) },
-                                    onOpenWechatIntegration = { navController.safeNavigate(WechatIntegrationRoute) },
-                                    onOpenQqBotSettings = { navController.safeNavigate(QqBotSettingsRoute) },
-                                )
-                            } else {
-                                BackHandler(enabled = wideSettingsDetail == SettingsDetailPane.QQ_BOT_ADVANCED) {
-                                    wideSettingsDetail = SettingsDetailPane.QQ_BOT
-                                }
-                                Row(Modifier.fillMaxSize()) {
-                                    Box(Modifier.width(settingsLeftPaneWidth).fillMaxHeight()) {
-                                        SettingsScreen(
-                                            state = state,
-                                            selectedDetail = wideSettingsDetail,
-                                            onBack = { navController.safePopBack() },
-                                            onOpenQqIntegration = {
-                                                wideSettingsDetail = SettingsDetailPane.QQ_INTEGRATION
-                                            },
-                                            onOpenWechatIntegration = {
-                                                wideSettingsDetail = SettingsDetailPane.WECHAT_INTEGRATION
-                                            },
-                                            onOpenQqBotSettings = {
-                                                wideSettingsDetail = SettingsDetailPane.QQ_BOT
-                                            },
-                                        )
-                                    }
-                                    VerticalDivider(
-                                        thickness = 0.5.dp,
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                                    )
-                                    Box(Modifier.weight(1f).fillMaxHeight()) {
-                                        when (wideSettingsDetail) {
-                                            SettingsDetailPane.QQ_INTEGRATION -> QqIntegrationSettingsScreen(
-                                                state = state,
-                                                showBackButton = false,
-                                                onBack = {},
-                                            )
-                                            SettingsDetailPane.WECHAT_INTEGRATION -> WechatIntegrationSettingsScreen(
-                                                state = state,
-                                                showBackButton = false,
-                                                onBack = {},
-                                            )
-                                            SettingsDetailPane.QQ_BOT -> QqBotSettingsScreen(
-                                                state = state,
-                                                showBackButton = false,
-                                                onBack = {},
-                                                onOpenAdvanced = {
-                                                    wideSettingsDetail = SettingsDetailPane.QQ_BOT_ADVANCED
-                                                },
-                                            )
-                                            SettingsDetailPane.QQ_BOT_ADVANCED -> QqBotAdvancedSettingsScreen(
-                                                onBack = { wideSettingsDetail = SettingsDetailPane.QQ_BOT },
-                                            )
-                                        }
-                                    }
-                                }
-                            }
+                        // 恢复旧版导航栈时，将独立设置页接回主页的设置分页。
+                        LaunchedEffect(Unit) {
+                            pagerState.scrollToPage(SETTINGS_PAGE)
+                            navController.popBackStack()
                         }
                     }
                     composable<QqIntegrationRoute> {
@@ -375,6 +413,25 @@ fun EmoRepoApp() {
         }
     }
 }
+
+/** 根据实际拖过的距离决定是否切页，短距离快划也会回到原位。 */
+@Composable
+private fun settingsPageFlingBehavior(pagerState: PagerState, positionalThreshold: Float): TargetedFlingBehavior {
+    val snap = PagerDefaults.flingBehavior(pagerState, snapPositionalThreshold = positionalThreshold)
+    return remember(snap) {
+        object : TargetedFlingBehavior {
+            override suspend fun ScrollScope.performFling(
+                initialVelocity: Float,
+                onRemainingDistanceUpdated: (Float) -> Unit,
+            ): Float = with(snap) { performFling(0f, onRemainingDistanceUpdated) }
+        }
+    }
+}
+
+/** 编辑区和宽屏详情区优先处理横拖，避免操作途中切换主页与设置。 */
+@Composable
+internal fun Modifier.retainHorizontalDrag(): Modifier =
+    draggable(rememberDraggableState { }, Orientation.Horizontal)
 
 /** 为每个导航页面提供独立的不透明背景层，防止侧面滑入/滑出转场期间透出底层旧页面内容。 */
 @Composable

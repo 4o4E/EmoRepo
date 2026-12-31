@@ -16,7 +16,7 @@ import top.e404.emorepo.protocol.ProtocolNames
 object IndexJsonlCodec {
     val supportedExtensions: Set<String> = setOf("png", "jpg", "jpeg", "gif", "webp")
 
-    private val fieldNames = setOf("name", "md5", "ext", "time", "icon")
+    private val fieldNames = setOf("name", "md5", "ext", "time", "icon", "label")
     private val md5Pattern = Regex("[0-9a-f]{32}")
     private val integerPattern = Regex("-?(?:0|[1-9][0-9]*)")
     private val gson: Gson = GsonBuilder()
@@ -74,6 +74,7 @@ object IndexJsonlCodec {
             ext = objectValue.requireString("ext", lineNumber),
             time = objectValue.requireLong("time", lineNumber),
             icon = objectValue.optionalBoolean("icon", lineNumber),
+            label = objectValue.optionalLabel("label", lineNumber),
         )
         validateRecord(record, "index.jsonl line $lineNumber")
         return record
@@ -106,6 +107,7 @@ object IndexJsonlCodec {
         if (record.time < 0) {
             throw ProtocolException("$location time must not be negative")
         }
+        record.label?.let { ProtocolNames.validateStoredLabel(it, "$location label") }
     }
 
     private fun EmoticonRecord.toJsonObject(): JsonObject = JsonObject().apply {
@@ -114,6 +116,7 @@ object IndexJsonlCodec {
         addProperty("ext", ext)
         addProperty("time", time)
         if (icon) addProperty("icon", true)
+        if (label != null) addProperty("label", label)
     }
 
     private fun JsonObject.requireString(name: String, lineNumber: Int): String {
@@ -145,6 +148,16 @@ object IndexJsonlCodec {
             throw ProtocolException("index.jsonl line $lineNumber $name must be true or omitted")
         }
         return true
+    }
+
+    private fun JsonObject.optionalLabel(name: String, lineNumber: Int): String? {
+        val value = get(name) ?: return null
+        if (!value.isStringPrimitive()) {
+            throw ProtocolException("index.jsonl line $lineNumber $name must be a string")
+        }
+        val raw = value.asString
+        ProtocolNames.validateStoredLabel(raw, "index.jsonl line $lineNumber $name")
+        return raw
     }
 
     private fun JsonElement.isStringPrimitive(): Boolean =

@@ -165,8 +165,13 @@ class JGitRepositoryService(
                         }
                     }
                     traced(observer, GitSyncStage.VALIDATE) {
-                        // 根索引存在时必须与 rebase 后的实际表情包目录严格一致。
+                        // 根索引存在时必须与 rebase 后的实际表情包目录严格一致，并校验协议版本上限。
                         contentRepository.validateLivePacks()
+                        // 拉齐远端后迁移版本和使用记录，再将迁移结果立即提交。
+                        if (contentRepository.upgradeProtocolIfNeededInLock()) {
+                            committed = commitLocalChangesInternal(git, settings, observer) || committed
+                            contentRepository.validateLivePacks()
+                        }
                     }
                     // 锁定此刻已校验的固定提交 SHA 并立即释放写入锁，push 期间允许本地继续新 commit。
                     targetCommitId = repository.resolve(Constants.HEAD)

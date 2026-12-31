@@ -25,13 +25,16 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -60,6 +63,7 @@ import androidx.core.content.FileProvider
 import kotlinx.coroutines.launch
 import me.saket.telephoto.zoomable.rememberZoomableState
 import me.saket.telephoto.zoomable.zoomable
+import top.e404.emorepo.protocol.ProtocolNames
 import top.e404.emorepo.protocol.index.EmoticonRecord
 
 private const val PREVIEW_ENTER_DURATION_MS = 240
@@ -86,6 +90,7 @@ fun FullScreenPreview(
     }
 
     var actionRecord by remember { mutableStateOf<EmoticonRecord?>(null) }
+    var renameRecord by remember { mutableStateOf<EmoticonRecord?>(null) }
     var exportRecord by remember { mutableStateOf<EmoticonRecord?>(null) }
     var closing by remember { mutableStateOf(false) }
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
@@ -128,7 +133,11 @@ fun FullScreenPreview(
     BackHandler(enabled = true, onBack = ::requestClose)
 
     val progress = transition.value.coerceIn(0f, 1f)
-    val activeRecord = records[pagerState.currentPage]
+    val liveRecordsByMd5 = remember(state.packs, packName) {
+        state.packs.firstOrNull { it.name == packName }?.records?.associateBy { it.md5 }.orEmpty()
+    }
+    val rawActiveRecord = records[pagerState.currentPage]
+    val activeRecord = liveRecordsByMd5[rawActiveRecord.md5] ?: rawActiveRecord
     val sourceRect = remember(activeRecord.md5, containerSize, closing) {
         sourceBoundsInRoot(activeRecord.md5)?.takeIf { it.width > 0f && it.height > 0f }
     }
@@ -181,7 +190,8 @@ fun FullScreenPreview(
                     },
                 verticalAlignment = Alignment.CenterVertically,
             ) { page ->
-                val record = records[page]
+                val rawRecord = records[page]
+                val record = liveRecordsByMd5[rawRecord.md5] ?: rawRecord
                 val zoomableState = rememberZoomableState()
                 Box(
                     modifier = Modifier
@@ -223,15 +233,29 @@ fun FullScreenPreview(
                     modifier = Modifier.size(24.dp),
                 )
             }
-            Text(
-                text = "${pagerState.currentPage + 1} / ${records.size}",
-                color = Color.White,
-                style = MaterialTheme.typography.titleMedium,
+            Column(
                 modifier = Modifier
                     .weight(1f)
                     .padding(start = 8.dp),
-            )
-            IconButton(onClick = { if (!closing) actionRecord = records[pagerState.currentPage] }) {
+            ) {
+                Text(
+                    text = "${pagerState.currentPage + 1} / ${records.size}",
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                activeRecord.label?.takeIf(String::isNotBlank)?.let { labelText ->
+                    Text(
+                        text = labelText,
+                        color = Color.White.copy(alpha = 0.85f),
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            IconButton(onClick = { if (!closing) actionRecord = activeRecord }) {
                 Icon(
                     imageVector = SettingsIcons.MoreVert,
                     contentDescription = "更多操作",
@@ -242,6 +266,7 @@ fun FullScreenPreview(
         }
 
         actionRecord?.let { record ->
+            val currentRecord = liveRecordsByMd5[record.md5] ?: record
             val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
             ModalBottomSheet(
                 onDismissRequest = { actionRecord = null },
@@ -249,24 +274,95 @@ fun FullScreenPreview(
                 shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
             ) {
                 PreviewActionSheetContent(
-                    fileName = record.name,
+                    fileName = currentRecord.label?.takeIf(String::isNotBlank) ?: currentRecord.name,
+                    onRename = {
+                        actionRecord = null
+                        renameRecord = currentRecord
+                    },
                     onExport = {
                         actionRecord = null
-                        exportRecord = record
-                        exportLauncher.launch(record.name)
+                        exportRecord = currentRecord
+                        exportLauncher.launch(currentRecord.name)
                     },
                     onShare = {
                         actionRecord = null
                         shareImage(
                             context = context,
-                            file = state.repository.imageFile(packName, record.name),
-                            mimeType = imageMimeType(record.ext),
+                            file = state.repository.imageFile(packName, currentRecord.name),
+                            mimeType = imageMimeType(currentRecord.ext),
                         )
                     },
                 )
             }
         }
+
+        renameRecord?.let { target ->
+            EmoticonLabelDialog(
+                initialLabel = target.label.orEmpty(),
+                onDismiss = { renameRecord = null },
+                onConfirm = { newLabel ->
+                    renameRecord = null
+                    state.updateEmoticonLabel(packName, target.md5, newLabel)
+                },
+            )
+        }
     }
+}
+
+@Composable
+private fun EmoticonLabelDialog(
+    initialLabel: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var text by remember(initialLabel) { mutableStateOf(initialLabel) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("命名表情") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { value ->
+                        text = value
+                        error = null
+                    },
+                    singleLine = true,
+                    label = { Text("表情名称（留空清除）") },
+                    supportingText = {
+                        val message = error ?: "用于预览展示、面板搜索与 QQ 输入联想（支持拼音首字母）"
+                        Text(
+                            text = message,
+                            color = if (error != null) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    },
+                    isError = error != null,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val validation = runCatching { ProtocolNames.normalizeOptionalLabel(text, "表情名称") }
+                    if (validation.isFailure) {
+                        error = validation.exceptionOrNull()?.message ?: "名称无效"
+                    } else {
+                        onConfirm(text)
+                    }
+                },
+            ) { Text("保存") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        },
+    )
 }
 
 /** 缩短双击等待窗口，兼顾双击缩放与极速单击关闭。 */
@@ -278,6 +374,7 @@ private class FastDoubleTapViewConfiguration(
 @Composable
 private fun PreviewActionSheetContent(
     fileName: String,
+    onRename: () -> Unit,
     onExport: () -> Unit,
     onShare: () -> Unit,
 ) {
@@ -301,6 +398,11 @@ private fun PreviewActionSheetContent(
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            PreviewSheetActionItem(
+                icon = SettingsIcons.Label,
+                label = "命名",
+                onClick = onRename,
+            )
             PreviewSheetActionItem(
                 icon = SettingsIcons.Download,
                 label = "导出",

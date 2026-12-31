@@ -5,7 +5,7 @@ import top.e404.emorepo.BuildConfig
 
 object EmoRepoIpcContract {
     const val VIRTUAL_RECENT_PACK_ID = "recent"
-    const val VIRTUAL_RECENT_PACK_NAME = "最近使用"
+    const val VIRTUAL_RECENT_PACK_NAME = "常用表情"
     const val VIRTUAL_RECENTLY_ADDED_PACK_ID = "recently_added"
     const val VIRTUAL_RECENTLY_ADDED_PACK_NAME = "最近添加"
     val AUTHORITY: String = "${BuildConfig.APPLICATION_ID}.provider"
@@ -64,9 +64,12 @@ object EmoRepoIpcContract {
     const val COLUMN_MIME_TYPE = "mime_type"
     const val COLUMN_ANIMATED = "animated"
     const val COLUMN_SOURCE_PACK_ID = "source_pack_id"
+    const val COLUMN_LABEL = "label"
     const val COLUMN_PANEL_COLUMNS = "panel_columns"
     const val COLUMN_PANEL_SCRUB_WIDTH_PERCENT = "panel_scrub_width_percent"
     const val COLUMN_QQ_INTEGRATION_MODE = "qq_integration_mode"
+    const val COLUMN_QQ_INPUT_SUGGESTION_ENABLED = "qq_input_suggestion_enabled"
+    const val COLUMN_SORT_BY_FREQUENCY = "sort_by_frequency"
     const val COLUMN_WRITABLE = "writable"
     const val COLUMN_COLLAPSED = "collapsed"
 

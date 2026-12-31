@@ -22,6 +22,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import top.e404.emorepo.BuildConfig
 import top.e404.emorepo.config.OverlayTriggerMode
 import top.e404.emorepo.config.QQ_PACKAGE_NAME
+import top.e404.emorepo.config.QqIntegrationMode
 import top.e404.emorepo.config.SettingsStore
 import top.e404.emorepo.config.WECHAT_PACKAGE_NAME
 import top.e404.emorepo.diagnostics.DiagnosticLogger
@@ -35,13 +36,16 @@ import top.e404.emorepo.panel.SharedPanelItem
 import top.e404.emorepo.qqbot.QqBotRuntime
 import top.e404.emorepo.qqbot.QqBotSettingsStore
 import top.e404.emorepo.repository.RecentUsageRepository
+import top.e404.emorepo.repository.EmoticonRepository
+import top.e404.emorepo.repository.UsageHistoryRepository
+import top.e404.emorepo.protocol.version.VersionJsonCodec
 
 /**
  * EmoRepo 无障碍与悬浮窗核心服务：
  * - 感知当前前台受支持应用（微信/QQ），按各应用独立配置展示/隐藏贴边悬浮球；
  * - 响应下拉控制中心快捷磁贴，无感收起下拉栏并展开一次共享表情面板；
  * - 驱动 QQ 跨应用拖放、微信静态图跨应用拖放与微信 GIF 优化版全自动相册发送；
- * - 发送确认后写入本设备 recent/<deviceId>.csv 并调度 Git 同步。
+ * - 发送确认后写入本设备最近使用记录 并调度 Git 同步。
  */
 class EmoRepoAccessibilityService : AccessibilityService() {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -58,6 +62,7 @@ class EmoRepoAccessibilityService : AccessibilityService() {
     private lateinit var statusBanner: OverlayStatusBanner
     private lateinit var dragSender: DragAndDropSender
     private lateinit var weChatGifSender: WeChatGifAutoSender
+    private lateinit var qqInputSuggestionOverlay: QqInputSuggestionOverlay
 
     private var activePanelController: SharedEmoticonPanelController? = null
     private var activePanelView: View? = null
@@ -65,6 +70,8 @@ class EmoRepoAccessibilityService : AccessibilityService() {
     private var lastTargetWindowClassByPackage: MutableMap<String, String> = mutableMapOf()
     private val windowClassById: MutableMap<Int, String> = mutableMapOf()
     private var pendingChatCheck: Runnable? = null
+    private var pendingQqInputCheck: Runnable? = null
+    private var qqInputMethodWasVisible = false
     private var panelOpenedFromTile: Boolean = false
     private var cachedImePackages: Set<String> = emptySet()
     private var imeCheckedAtMs: Long = 0L
@@ -78,6 +85,20 @@ class EmoRepoAccessibilityService : AccessibilityService() {
         statusBanner = OverlayStatusBanner(this)
         dragSender = DragAndDropSender(this)
         weChatGifSender = WeChatGifAutoSender(this)
+        qqInputSuggestionOverlay = QqInputSuggestionOverlay(
+            context = this,
+            onClearTriggerText = {
+                ChatScreenDetector.findQqChatInputAnchor(
+                    windows = windows,
+                    windowClassById = windowClassById,
+                    lastWindowClassName = lastTargetWindowClassByPackage[QQ_PACKAGE_NAME],
+                    clearText = true,
+                )
+            },
+            onSendSuggestedItem = { item, file ->
+                handleItemSelection(QQ_PACKAGE_NAME, item, file) {}
+            },
+        )
         activeInstance = this
         DiagnosticLogger.info("overlay_service", "connected")
         syncOverlayForCurrentForeground()
@@ -93,6 +114,7 @@ class EmoRepoAccessibilityService : AccessibilityService() {
         dismissPanel(restoreBall = false)
         if (::floatingBall.isInitialized) floatingBall.hide()
         if (::statusBanner.isInitialized) statusBanner.hide()
+        if (::qqInputSuggestionOverlay.isInitialized) qqInputSuggestionOverlay.hide()
         DiagnosticLogger.info("overlay_service", "destroyed")
         super.onDestroy()
     }
@@ -102,16 +124,30 @@ class EmoRepoAccessibilityService : AccessibilityService() {
         dismissPanel(restoreBall = false)
         if (::floatingBall.isInitialized) floatingBall.hide()
         if (::statusBanner.isInitialized) statusBanner.hide()
+        if (::qqInputSuggestionOverlay.isInitialized) qqInputSuggestionOverlay.hide()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val e = event ?: return
+        if (e.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+            if (qqInputMethodWasVisible) updateQqInputMethodVisibility(windows)
+            return
+        }
         val pkg = e.packageName?.toString() ?: return
 
+        if (e.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) {
+            if (pkg == QQ_PACKAGE_NAME) {
+                handleQqInputTextChanged(e)
+            }
+            return
+        }
         if (e.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
             if (pkg == WECHAT_PACKAGE_NAME || pkg == QQ_PACKAGE_NAME) {
                 if (activePanelController == null && !sendingInProgress.get()) {
                     scheduleChatScreenRecheck(pkg)
+                    if (pkg == QQ_PACKAGE_NAME) {
+                        scheduleQqInputRecheck()
+                    }
                 }
             }
             return
@@ -147,6 +183,7 @@ class EmoRepoAccessibilityService : AccessibilityService() {
                 currentForegroundPackage = pkg
                 dismissPanel(restoreBall = false)
                 floatingBall.hide()
+                if (::qqInputSuggestionOverlay.isInitialized) qqInputSuggestionOverlay.hide()
             }
             return
         }
@@ -194,6 +231,18 @@ class EmoRepoAccessibilityService : AccessibilityService() {
     private fun cancelPendingChatCheck() {
         pendingChatCheck?.let(mainHandler::removeCallbacks)
         pendingChatCheck = null
+        pendingQqInputCheck?.let(mainHandler::removeCallbacks)
+        pendingQqInputCheck = null
+    }
+
+    private fun scheduleQqInputRecheck() {
+        pendingQqInputCheck?.let(mainHandler::removeCallbacks)
+        val task = Runnable {
+            pendingQqInputCheck = null
+            handleQqInputTextChanged(null)
+        }
+        pendingQqInputCheck = task
+        mainHandler.postDelayed(task, QQ_INPUT_RECHECK_DEBOUNCE_MILLIS)
     }
 
     fun syncOverlayForCurrentForeground() {
@@ -236,6 +285,7 @@ class EmoRepoAccessibilityService : AccessibilityService() {
 
         panelOpenedFromTile = fromQuickTile
         floatingBall.hide()
+        if (::qqInputSuggestionOverlay.isInitialized) qqInputSuggestionOverlay.hide()
 
         val backend = LocalPanelBackend(this) { item, file, _, dismissPanel ->
             handleItemSelection(targetPackage, item, file, dismissPanel)
@@ -478,8 +528,18 @@ class EmoRepoAccessibilityService : AccessibilityService() {
             runCatching {
                 val settings = settingsStore.load()
                 val repositoryRoot = File(applicationContext.filesDir, "repository")
+                if (settings.recordUsageHistory) {
+                    val repository = EmoticonRepository(repositoryRoot)
+                    if (repository.readProtocolVersion() < VersionJsonCodec.CURRENT_PROTOCOL_VERSION) {
+                        repository.upgradeProtocolIfNeeded()
+                    }
+                }
                 RecentUsageRepository(repositoryRoot, settings.deviceId, settings.recentMaximumRecords)
                     .recordUse(item.packId, item.fileName, usedAt)
+                if (settings.recordUsageHistory) {
+                    UsageHistoryRepository(repositoryRoot, settings.deviceId)
+                        .recordUse(item.packId, item.fileName, usedAt)
+                }
                 LocalPanelBackend.sharedCacheStore.recordSentInCache(item)
                 GitSyncScheduler.requestRecentUsage(applicationContext, settings.recentSyncDelayMinutes)
             }.onFailure { error ->
@@ -510,9 +570,13 @@ class EmoRepoAccessibilityService : AccessibilityService() {
     private fun updateFloatingBallVisibility(foregroundPackage: String?) {
         if (activePanelController != null || sendingInProgress.get()) {
             floatingBall.hide()
+            if (::qqInputSuggestionOverlay.isInitialized) qqInputSuggestionOverlay.hide()
             return
         }
         val settings = settingsStore.load()
+        if (foregroundPackage != QQ_PACKAGE_NAME || !settings.isQqInputSuggestionEnabledFor(QqIntegrationMode.ACCESSIBILITY)) {
+            if (::qqInputSuggestionOverlay.isInitialized) qqInputSuggestionOverlay.hide()
+        }
         val trigger = foregroundPackage?.let(settings::overlayTriggerForPackage)
         if (foregroundPackage != null && trigger == OverlayTriggerMode.FLOATING_BALL) {
             val inChat = ChatScreenDetector.isInChatScreen(
@@ -526,9 +590,77 @@ class EmoRepoAccessibilityService : AccessibilityService() {
                 floatingBall.show(settings.floatingBallLabel)
             } else {
                 floatingBall.hide()
+                if (::qqInputSuggestionOverlay.isInitialized) qqInputSuggestionOverlay.hide()
             }
         } else {
             floatingBall.hide()
+        }
+    }
+
+    private fun handleQqInputTextChanged(event: AccessibilityEvent?) {
+        if (!::qqInputSuggestionOverlay.isInitialized) return
+        if (activePanelController != null || sendingInProgress.get()) {
+            qqInputSuggestionOverlay.hide()
+            return
+        }
+        val settings = settingsStore.load()
+        if (!settings.setupComplete || !settings.isQqInputSuggestionEnabledFor(QqIntegrationMode.ACCESSIBILITY)) {
+            qqInputSuggestionOverlay.hide()
+            return
+        }
+        val currentWindows = windows
+        val directAnchor = event?.let { extractAnchorFromTextEvent(it, currentWindows) }
+        val anchor = directAnchor ?: ChatScreenDetector.findQqChatInputAnchor(
+            windows = currentWindows,
+            windowClassById = windowClassById,
+            lastWindowClassName = lastTargetWindowClassByPackage[QQ_PACKAGE_NAME],
+            clearText = false,
+        )
+        if (anchor == null) {
+            qqInputSuggestionOverlay.hide()
+            return
+        }
+        updateQqInputMethodVisibility(currentWindows)
+        qqInputSuggestionOverlay.onInputTextChanged(anchor)
+    }
+
+    private fun updateQqInputMethodVisibility(currentWindows: List<AccessibilityWindowInfo>?) {
+        val wasVisible = qqInputMethodWasVisible
+        qqInputMethodWasVisible = currentWindows.orEmpty().any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+        if (wasVisible && !qqInputMethodWasVisible) qqInputSuggestionOverlay.dismissCurrentQuery()
+    }
+
+    /** 优先直接从 TYPE_VIEW_TEXT_CHANGED 的 source 节点读取文本与坐标，避免长聊天列表遍历截断。 */
+    private fun extractAnchorFromTextEvent(
+        event: AccessibilityEvent,
+        currentWindows: List<AccessibilityWindowInfo>?,
+    ): QqChatInputAnchor? {
+        val source = runCatching { event.source }.getOrNull() ?: return null
+        try {
+            val cls = source.className?.toString().orEmpty()
+            if (!source.isEditable && !cls.endsWith("EditText")) return null
+            val inputRect = android.graphics.Rect()
+            source.getBoundsInScreen(inputRect)
+            if (inputRect.width() <= 0 || inputRect.height() <= 0) return null
+            val candidates = TargetWindowLocator.fromAccessibilityWindows(currentWindows)
+            val chatWindow = TargetWindowLocator.selectChatWindow(candidates, QQ_PACKAGE_NAME) ?: return null
+            val minInputTop = chatWindow.top + (chatWindow.height * 0.25f).toInt()
+            if (inputRect.bottom <= minInputTop) return null
+            val text = source.text?.toString()
+                ?: event.text?.joinToString("")
+                ?: ""
+            return QqChatInputAnchor(
+                chatWindowBounds = android.graphics.Rect(
+                    chatWindow.left,
+                    chatWindow.top,
+                    chatWindow.right,
+                    chatWindow.bottom,
+                ),
+                inputBounds = inputRect,
+                text = text,
+            )
+        } finally {
+            runCatching { @Suppress("DEPRECATION") source.recycle() }
         }
     }
 
@@ -570,6 +702,7 @@ class EmoRepoAccessibilityService : AccessibilityService() {
         private const val SHADE_COLLAPSE_DELAY_MILLIS = 180L
         private const val POST_SEND_BALL_RECHECK_MILLIS = 200L
         private const val CHAT_SCREEN_RECHECK_DEBOUNCE_MILLIS = 120L
+        private const val QQ_INPUT_RECHECK_DEBOUNCE_MILLIS = 100L
         private const val MAX_TRACKED_WINDOWS = 32
 
         @Volatile

@@ -24,6 +24,7 @@ data class SharedPanelItem(
     val mimeType: String,
     val animated: Boolean,
     val packId: String,
+    val label: String? = null,
 )
 
 data class SharedPanelSnapshot(
@@ -31,6 +32,7 @@ data class SharedPanelSnapshot(
     val revision: Long,
     val packs: List<SharedPanelPack>,
     val scrubWidthPercent: Int = 80,
+    val sortByFrequency: Boolean = false,
 )
 
 class PanelFileLease(
@@ -90,9 +92,10 @@ class PanelCacheStore {
         itemCache[key(revision, pack)] = items
     }
 
-    /** 发送成功后直接前移最近项，避免下一次打开等待回读 CSV。 */
+    /** 发送成功后更新缓存；关闭常用排序时直接前移最近项，开启常用排序时由下次打开按新分数重算。 */
     fun recordSentInCache(item: SharedPanelItem) = synchronized(lock) {
         val current = snapshot ?: return@synchronized
+        if (current.sortByFrequency) return@synchronized
         val recentIndex = current.packs.indexOfFirst {
             it.id == EmoRepoIpcContract.VIRTUAL_RECENT_PACK_ID
         }

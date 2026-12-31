@@ -35,10 +35,16 @@ internal object QqPanelRepository {
             } else {
                 80
             }
+            val suggestionIndex = cursor.getColumnIndex(EmoRepoIpcContract.COLUMN_QQ_INPUT_SUGGESTION_ENABLED)
+            val qqInputSuggestionEnabled = suggestionIndex >= 0 && cursor.getInt(suggestionIndex) != 0
+            val sortIndex = cursor.getColumnIndex(EmoRepoIpcContract.COLUMN_SORT_BY_FREQUENCY)
+            val sortByFrequency = sortIndex >= 0 && cursor.getInt(sortIndex) != 0
             PanelConfiguration(
                 columns = columns,
                 qqIntegrationMode = mode,
                 scrubWidthPercent = scrubWidthPercent,
+                qqInputSuggestionEnabled = qqInputSuggestionEnabled,
+                sortByFrequency = sortByFrequency,
             )
         }
     }
@@ -96,6 +102,7 @@ internal object QqPanelRepository {
                 val mimeType = cursor.getColumnIndexOrThrow(EmoRepoIpcContract.COLUMN_MIME_TYPE)
                 val animated = cursor.getColumnIndexOrThrow(EmoRepoIpcContract.COLUMN_ANIMATED)
                 val sourcePack = cursor.getColumnIndexOrThrow(EmoRepoIpcContract.COLUMN_SOURCE_PACK_ID)
+                val labelIndex = cursor.getColumnIndex(EmoRepoIpcContract.COLUMN_LABEL)
                 buildList {
                     while (cursor.moveToNext()) {
                         add(
@@ -105,6 +112,7 @@ internal object QqPanelRepository {
                                 mimeType = cursor.getString(mimeType),
                                 animated = cursor.getInt(animated) != 0,
                                 packId = cursor.getString(sourcePack),
+                                label = if (labelIndex >= 0) cursor.getString(labelIndex) else null,
                             ),
                         )
                     }
@@ -189,10 +197,13 @@ internal data class PanelItem(
     val mimeType: String,
     val animated: Boolean,
     val packId: String,
+    val label: String? = null,
 )
 
 internal data class PanelConfiguration(
     val columns: Int,
     val qqIntegrationMode: QqIntegrationMode = QqIntegrationMode.LSPOSED,
     val scrubWidthPercent: Int = 80,
+    val qqInputSuggestionEnabled: Boolean = false,
+    val sortByFrequency: Boolean = false,
 )

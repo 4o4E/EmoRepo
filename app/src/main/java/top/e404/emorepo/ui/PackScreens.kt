@@ -96,7 +96,8 @@ fun PackListScreen(
 
     BackHandler(enabled = editing) { draftArrangement = null }
 
-    Column(Modifier.fillMaxSize()) {
+    val screenModifier = if (editing) Modifier.retainHorizontalDrag() else Modifier
+    Column(screenModifier.fillMaxSize()) {
         if (!state.repositoryConfigured) {
             Box(Modifier.padding(16.dp)) { UnconfiguredRepositoryCard() }
             return@Column

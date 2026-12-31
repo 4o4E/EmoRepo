@@ -9,6 +9,7 @@ import android.os.Looper
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
+import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.Toast
@@ -234,6 +235,23 @@ internal object QqPanelIntegration {
         val newlyBound = synchronized(boundEmojiViews) { boundEmojiViews.add(view) }
         if (newlyBound) {
             log("已绑定 QQ 表情按钮长按入口：${view.javaClass.name} id=$resourceName")
+        }
+        attachNearbyChatInput(view, hostClassLoader)
+    }
+
+    /** 沿表情按钮所在输入栏向上查找同区聊天 EditText，免额外 DexKit 符号挂载输入联想监听。 */
+    private fun attachNearbyChatInput(emojiButton: View, hostClassLoader: ClassLoader) {
+        var ancestor = emojiButton.parent as? ViewGroup
+        repeat(4) {
+            val container = ancestor ?: return
+            val editTexts = findViews(container).filterIsInstance<EditText>().toList()
+            if (editTexts.isNotEmpty()) {
+                editTexts.forEach { editText ->
+                    QqInputSuggestionController.attachIfNeeded(editText, hostClassLoader)
+                }
+                return
+            }
+            ancestor = container.parent as? ViewGroup
         }
     }
 

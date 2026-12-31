@@ -21,6 +21,9 @@ internal object QqLspModeGate {
     private var cachedMode: QqIntegrationMode? = null
 
     @Volatile
+    private var cachedInputSuggestionEnabled: Boolean = false
+
+    @Volatile
     private var cachedAtMillis: Long = 0L
 
     fun isLsposedEnabled(context: Context): Boolean {
@@ -31,7 +34,19 @@ internal object QqLspModeGate {
             return cached == QqIntegrationMode.LSPOSED
         }
         val fetched = fetchSync(context)
-        return fetched == QqIntegrationMode.LSPOSED
+        return fetched?.qqIntegrationMode == QqIntegrationMode.LSPOSED
+    }
+
+    fun isInputSuggestionEnabled(context: Context): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        val cached = cachedMode
+        if (cached != null) {
+            if (now - cachedAtMillis >= CACHE_TTL_MILLIS) refreshAsync(context)
+            return cached == QqIntegrationMode.LSPOSED && cachedInputSuggestionEnabled
+        }
+        val fetched = fetchSync(context)
+        return fetched?.qqIntegrationMode == QqIntegrationMode.LSPOSED &&
+            fetched.qqInputSuggestionEnabled
     }
 
     fun refreshAsync(context: Context) {
@@ -46,17 +61,20 @@ internal object QqLspModeGate {
         }
     }
 
-    internal fun updateCachedMode(mode: QqIntegrationMode) {
+    internal fun updateCachedMode(mode: QqIntegrationMode, inputSuggestionEnabled: Boolean? = null) {
         cachedMode = mode
+        if (inputSuggestionEnabled != null) {
+            cachedInputSuggestionEnabled = inputSuggestionEnabled
+        }
         cachedAtMillis = SystemClock.elapsedRealtime()
     }
 
-    private fun fetchSync(context: Context): QqIntegrationMode? = runCatching {
-        QqPanelRepository.configuration(context).qqIntegrationMode
-    }.onSuccess { mode ->
-        updateCachedMode(mode)
+    private fun fetchSync(context: Context): PanelConfiguration? = runCatching {
+        QqPanelRepository.configuration(context)
+    }.onSuccess { config ->
+        updateCachedMode(config.qqIntegrationMode, config.qqInputSuggestionEnabled)
     }.onFailure { error ->
-        QqPanelIntegration.log("读取 QQ 接入模式失败", error)
+        QqPanelIntegration.log("读取 QQ 接入配置失败", error)
     }.getOrNull()
 
     private const val CACHE_TTL_MILLIS = 3_000L

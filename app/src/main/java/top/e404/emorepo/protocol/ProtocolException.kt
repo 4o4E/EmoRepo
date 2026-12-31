@@ -1,6 +1,6 @@
 package top.e404.emorepo.protocol
 
-class ProtocolException(
+open class ProtocolException(
     message: String,
     cause: Throwable? = null,
 ) : IllegalArgumentException(message, cause)

@@ -46,7 +46,7 @@ data class QqBotSettings(
         val trimmedPack = defaultPackage.trim()
         require(trimmedPack.isNotEmpty()) { "请选择默认目标表情包" }
         ProtocolNames.requireSafeSegment(trimmedPack, "默认表情包")
-        require(trimmedPack != "recent" && trimmedPack != ".git" && !trimmedPack.startsWith(".")) {
+        require(!ProtocolNames.isReservedRootName(trimmedPack)) {
             "默认表情包名不合法：$trimmedPack"
         }
         require(trimmedPack in existingPackNames) {

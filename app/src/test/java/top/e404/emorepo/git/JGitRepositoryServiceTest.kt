@@ -39,6 +39,33 @@ class JGitRepositoryServiceTest {
         val verification = File(temporaryFolder.root, "verification")
         Git.cloneRepository().setURI(remote.toURI().toString()).setDirectory(verification).call().close()
         assertEquals("local", File(verification, "local-change.txt").readText())
+        assertEquals("{\"version\":3}\n", File(verification, "__emorepo_version.json").readText())
+    }
+
+    @Test
+    fun `sync pushes a v2 to v3 migration once`() {
+        val detail = "{\"type\":\"event\",\"package\":\"cats\",\"name\":\"cat.png\",\"time\":1000}\n"
+        val recent = "package,name,time\ncats,cat.png,1000\n"
+        val remote = createRemoteWithInitialCommit { root ->
+            createEmptyPack(root, "cats")
+            File(root, "version.json").writeText("{\"version\":2}\n")
+            File(root, "usage").mkdir()
+            File(root, "recent").mkdir()
+            File(root, "usage/phone.jsonl").writeText(detail)
+            File(root, "recent/phone.csv").writeText(recent)
+        }
+        val local = clone(remote, "protocol-migration")
+        val service = JGitRepositoryService()
+        assertTrue(service.sync(local, settings(), token = null).pushed)
+        assertFalse(service.sync(local, settings(), token = null).committed)
+
+        val verified = clone(remote, "protocol-migration-verification")
+        assertEquals("{\"version\":3}\n", File(verified, "__emorepo_version.json").readText())
+        assertEquals(detail, File(verified, "__emorepo_usage/phone.jsonl").readText())
+        assertEquals(recent, File(verified, "__emorepo_recent/phone.csv").readText())
+        assertFalse(File(verified, "version.json").exists())
+        assertFalse(File(verified, "usage").exists())
+        assertFalse(File(verified, "recent").exists())
     }
 
     @Test

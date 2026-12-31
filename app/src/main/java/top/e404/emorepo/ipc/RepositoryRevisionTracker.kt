@@ -4,9 +4,13 @@ import android.content.Context
 import androidx.core.content.edit
 import java.io.File
 import java.security.MessageDigest
+import top.e404.emorepo.config.SettingsStore
+import top.e404.emorepo.protocol.ProtocolNames
+import top.e404.emorepo.repository.RepositoryProtocolLayout
 
 internal class RepositoryRevisionTracker(context: Context) {
-    private val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val preferences = appContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
 
     @Synchronized
     fun revision(root: File): Long {
@@ -24,14 +28,31 @@ internal class RepositoryRevisionTracker(context: Context) {
 
     private fun signature(root: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
-        File(root, "index.jsonl").takeIf(File::isFile)?.let { index ->
+        val settings = SettingsStore(appContext).load()
+        update(digest, "sort:${settings.effectiveSortByFrequency}")
+        update(digest, "recentMax:${settings.recentMaximumRecords}")
+        val layout = RepositoryProtocolLayout(root)
+        layout.versionFile.takeIf(File::isFile)?.let { file ->
+            update(digest, file.name)
+            update(digest, file.length().toString())
+            update(digest, file.lastModified().toString())
+        }
+        File(root, ProtocolNames.ROOT_INDEX_FILE_NAME).takeIf(File::isFile)?.let { index ->
             update(digest, index.name)
             update(digest, index.length().toString())
             update(digest, index.lastModified().toString())
         }
+        (layout.recentDirectories + layout.usageDirectories).filter(File::isDirectory).forEach { usageDir ->
+            update(digest, usageDir.name)
+            usageDir.listFiles().orEmpty().filter(File::isFile).sortedBy(File::getName).forEach { file ->
+                update(digest, file.name)
+                update(digest, file.length().toString())
+                update(digest, file.lastModified().toString())
+            }
+        }
         root.listFiles()
             .orEmpty()
-            .filter { it.isDirectory && it.name != ".git" && it.name != "recent" && !it.name.startsWith(".") }
+            .filter(layout::isPackDirectory)
             .sortedBy { it.name }
             .forEach { pack ->
                 update(digest, pack.name)

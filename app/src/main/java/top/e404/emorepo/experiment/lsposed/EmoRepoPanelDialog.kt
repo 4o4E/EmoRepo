@@ -75,7 +75,10 @@ internal class EmoRepoPanelDialog private constructor(
 
         override fun loadSnapshot(): SharedPanelSnapshot {
             val configuration = QqPanelRepository.configuration(hostContext)
-            QqLspModeGate.updateCachedMode(configuration.qqIntegrationMode)
+            QqLspModeGate.updateCachedMode(
+                configuration.qqIntegrationMode,
+                configuration.qqInputSuggestionEnabled,
+            )
             val revision = QqPanelRepository.revision(hostContext)
             val packs = QqPanelRepository.listPacks(hostContext).map(PanelPack::toShared)
             return SharedPanelSnapshot(
@@ -83,6 +86,7 @@ internal class EmoRepoPanelDialog private constructor(
                 revision = revision,
                 packs = packs,
                 scrubWidthPercent = configuration.scrubWidthPercent,
+                sortByFrequency = configuration.sortByFrequency,
             )
         }
 
@@ -189,6 +193,7 @@ internal class EmoRepoPanelDialog private constructor(
 
         fun show(context: Context, hostClassLoader: ClassLoader, contact: QqContact) {
             Handler(Looper.getMainLooper()).post {
+                QqInputSuggestionController.dismiss()
                 synchronized(companionLock) {
                     current?.dialog?.dismiss()
                     EmoRepoPanelDialog(context, hostClassLoader, contact).also {
@@ -237,6 +242,7 @@ private fun PanelItem.toShared() = SharedPanelItem(
     mimeType = mimeType,
     animated = animated,
     packId = packId,
+    label = label,
 )
 
 private fun SharedPanelItem.toQq() = PanelItem(
@@ -245,4 +251,5 @@ private fun SharedPanelItem.toQq() = PanelItem(
     mimeType = mimeType,
     animated = animated,
     packId = packId,
+    label = label,
 )

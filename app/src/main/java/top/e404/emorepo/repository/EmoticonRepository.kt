@@ -13,12 +13,14 @@ import top.e404.emorepo.protocol.index.EmoticonRecord
 import top.e404.emorepo.protocol.index.IndexJsonlCodec
 import top.e404.emorepo.protocol.pack.PackIndexRecord
 import top.e404.emorepo.protocol.pack.RootIndexJsonlCodec
+import top.e404.emorepo.protocol.version.VersionJsonCodec
 
 class EmoticonRepository(
     rootDirectory: File,
     private val currentTimeMillis: () -> Long = System::currentTimeMillis,
 ) {
     private val root = rootDirectory.canonicalFile
+    private val layout = RepositoryProtocolLayout(root)
     private val lock = RepositoryLocks.forMutation(root)
     @Volatile
     private var recoveryCompleted = false
@@ -54,9 +56,22 @@ class EmoticonRepository(
 
     internal fun validateLivePacks(): List<EmoticonPack> = readPacksDirect()
 
+    fun readProtocolVersion(): Int = layout.version()
+
+    fun upgradeProtocolIfNeeded(): Boolean = withContentLock { upgradeProtocolIfNeededInLock() }
+
+    /** 持有仓库写入锁时迁移，避免重复启动写入事务。 */
+    internal fun upgradeProtocolIfNeededInLock(): Boolean {
+        VersionJsonCodec.requireSupported(readProtocolVersion())
+        if (!layout.needsUpgrade()) return false
+        layout.upgrade(readPacksDirect())
+        return true
+    }
+
     internal fun <T> withGitMutation(operation: () -> T): T = withContentLock(operation)
 
     private fun readPacksDirect(): List<EmoticonPack> {
+        ensureProtocolSupportedForRead()
         val directories = packDirectories()
         return readPackIndex(directories).map { record ->
             readPack(directories.first { it.name == record.name }, record.collapsed)
@@ -64,6 +79,7 @@ class EmoticonRepository(
     }
 
     private fun readPackDirect(name: String): EmoticonPack {
+        ensureProtocolSupportedForRead()
         val directory = requirePackDirectory(name)
         val record = readPackIndex(packDirectories()).firstOrNull { it.name == name }
             ?: throw ProtocolException("root index.jsonl has no pack: $name")
@@ -161,6 +177,8 @@ class EmoticonRepository(
             })
             RecentUsageRepository(root, "transaction", Int.MAX_VALUE)
                 .renamePackageAcrossDevices(oldName, newName)
+            UsageHistoryRepository(root, "transaction", currentTimeMillis)
+                .renamePackageAcrossDevices(oldName, newName)
             readPackIndex(packDirectories())
             completePackTransaction(transaction)
             readPack(target, sourceRecord.collapsed)
@@ -183,6 +201,7 @@ class EmoticonRepository(
             if (!source.renameTo(stagedPack)) throw IOException("cannot stage deleted emoticon pack: $name")
             writePackIndex(currentIndex.filterNot { it.name == name })
             RecentUsageRepository(root, "transaction", Int.MAX_VALUE).removePackageAcrossDevices(name)
+            UsageHistoryRepository(root, "transaction", currentTimeMillis).removePackageAcrossDevices(name)
             readPackIndex(packDirectories())
             completePackTransaction(transaction)
             deleted
@@ -261,6 +280,8 @@ class EmoticonRepository(
             writeRecords(directory, finalRecords)
             RecentUsageRepository(root, recentDeviceId, recentMaximumRecords)
                 .applyPackEdit(packName, removed.mapTo(HashSet()) { it.name }, destinations)
+            UsageHistoryRepository(root, recentDeviceId, currentTimeMillis)
+                .applyPackEdit(packName, removed.mapTo(HashSet()) { it.name }, destinations)
             val verified = readRecords(directory)
             if (verified.map { it.md5 } != finalMd5Order) throw ProtocolException("pack edit verification failed")
             val collapsed = readPackIndex(packDirectories()).first { it.name == packName }.collapsed
@@ -326,6 +347,23 @@ class EmoticonRepository(
             throw ProtocolException("emoticon does not exist: $md5")
         }
         val updated = records.map { record -> record.copy(icon = md5 != null && record.md5 == md5) }
+        writeAndVerify(directory, updated)
+    }
+
+    /** 更新单张表情可选名称 label（留空即清除），保留文件名与物理行序。 */
+    fun updateLabel(packName: String, md5: String, rawLabel: String?): EmoticonPack = withContentLock {
+        val normalized = ProtocolNames.normalizeOptionalLabel(rawLabel, "label")
+        val directory = requirePackDirectory(packName)
+        val records = readRecords(directory)
+        if (records.none { it.md5 == md5 }) {
+            throw ProtocolException("emoticon does not exist: $md5")
+        }
+        if (normalized != null) {
+            ensureCurrentProtocolVersion()
+        }
+        val updated = records.map { record ->
+            if (record.md5 == md5) record.copy(label = normalized) else record
+        }
         writeAndVerify(directory, updated)
     }
 
@@ -406,6 +444,7 @@ class EmoticonRepository(
         ) {
             return true
         }
+        if (AtomicFileStore.hasRecoveryArtifacts(versionFile())) return true
         if (AtomicFileStore.hasRecoveryArtifacts(rootIndexFile())) return true
         return packDirectories().any { directory ->
             AtomicFileStore.hasRecoveryArtifacts(File(directory, INDEX_FILE_NAME))
@@ -540,10 +579,7 @@ class EmoticonRepository(
     private fun packDirectories(): List<File> = root.listFiles()
         .orEmpty()
         .filter { directory ->
-            directory.isDirectory &&
-                directory.name != "recent" &&
-                directory.name != ".git" &&
-                !directory.name.startsWith(".")
+            layout.isPackDirectory(directory)
         }
         .sortedBy { it.name }
 
@@ -566,6 +602,9 @@ class EmoticonRepository(
 
     /** 恢复和历史字段迁移只允许在写入锁内执行，普通读取不改动磁盘。 */
     private fun prepareIndexesForMutation() {
+        val version = versionFile()
+        AtomicFileStore.recover(version)
+        VersionJsonCodec.requireSupported(readProtocolVersion())
         val directories = packDirectories()
         val rootIndex = rootIndexFile()
         AtomicFileStore.recover(rootIndex)
@@ -575,6 +614,14 @@ class EmoticonRepository(
             AtomicFileStore.recover(index)
             if (index.isFile) LegacyOrderMigration.migratePack(index)
         }
+    }
+
+    private fun ensureProtocolSupportedForRead() {
+        VersionJsonCodec.requireSupported(readProtocolVersion())
+    }
+
+    private fun ensureCurrentProtocolVersion() {
+        if (layout.needsUpgrade()) upgradeProtocolIfNeededInLock()
     }
 
     private fun temporaryPackIndex(directories: List<File>): List<PackIndexRecord> =
@@ -607,9 +654,13 @@ class EmoticonRepository(
         }
         val rootIndex = rootIndexFile()
         if (rootIndex.isFile) rootIndex.copyTo(File(preparing, TRANSACTION_ROOT_INDEX), overwrite = true)
-        val recent = File(root, "recent")
+        val recent = layout.recentDirectory
         if (recent.isDirectory) {
             recent.copyRecursively(File(preparing, TRANSACTION_RECENT_DIRECTORY), overwrite = true)
+        }
+        val usage = layout.usageDirectory
+        if (usage.isDirectory) {
+            usage.copyRecursively(File(preparing, TRANSACTION_USAGE_DIRECTORY), overwrite = true)
         }
         if (operation == PackTransactionOperation.EDIT) {
             val packIndex = File(requirePackDirectory(sourceName), INDEX_FILE_NAME)
@@ -698,6 +749,7 @@ class EmoticonRepository(
         }
         restoreRootIndex(transaction, properties)
         restoreRecentDirectory(transaction)
+        restoreUsageDirectory(transaction)
         if (!transaction.deleteRecursively()) throw IOException("cannot clean recovered pack transaction")
     }
 
@@ -713,11 +765,20 @@ class EmoticonRepository(
     }
 
     private fun restoreRecentDirectory(transaction: File) {
-        val recent = File(root, "recent")
+        val recent = layout.recentDirectory
         val backup = File(transaction, TRANSACTION_RECENT_DIRECTORY)
         if (recent.exists() && !recent.deleteRecursively()) throw IOException("cannot restore recent usage directory")
         if (backup.isDirectory && !backup.copyRecursively(recent, overwrite = true)) {
             throw IOException("cannot copy recent usage backup")
+        }
+    }
+
+    private fun restoreUsageDirectory(transaction: File) {
+        val usage = layout.usageDirectory
+        val backup = File(transaction, TRANSACTION_USAGE_DIRECTORY)
+        if (usage.exists() && !usage.deleteRecursively()) throw IOException("cannot restore usage history directory")
+        if (backup.isDirectory && !backup.copyRecursively(usage, overwrite = true)) {
+            throw IOException("cannot copy usage history backup")
         }
     }
 
@@ -740,9 +801,11 @@ class EmoticonRepository(
 
     private fun rootIndexFile(): File = File(root, INDEX_FILE_NAME)
 
+    private fun versionFile(): File = layout.versionFile
+
     private fun resolvePackDirectory(name: String): File {
         ProtocolNames.requireSafeSegment(name, "pack name")
-        if (name == "recent" || name == ".git" || name.startsWith(".")) {
+        if (ProtocolNames.isReservedRootName(name) || layout.isLegacyUsagePath(name)) {
             throw ProtocolException("reserved emoticon pack name: $name")
         }
         val directory = File(root, name).canonicalFile
@@ -774,6 +837,7 @@ class EmoticonRepository(
         const val TRANSACTION_ROOT_INDEX = "root-index.backup"
         const val TRANSACTION_PACK_INDEX = "pack-index.backup"
         const val TRANSACTION_RECENT_DIRECTORY = "recent-backup"
+        const val TRANSACTION_USAGE_DIRECTORY = "usage-backup"
         const val TRANSACTION_PACK_DIRECTORY = "pack"
         const val TRANSACTION_DELETED_DIRECTORY = "deleted"
         const val TRANSACTION_TARGETS = "edit-targets"

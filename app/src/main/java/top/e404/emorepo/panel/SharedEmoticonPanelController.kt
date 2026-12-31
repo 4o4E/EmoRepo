@@ -15,6 +15,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
@@ -23,6 +25,9 @@ import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -50,6 +55,8 @@ import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import top.e404.emorepo.ipc.EmoRepoIpcContract
+import top.e404.emorepo.protocol.search.EmoticonSearchMatcher
+import top.e404.emorepo.protocol.search.SearchMatchTier
 
 /**
  * QQ LSPosed 面板与 App 无障碍悬浮窗共享的表情面板核心控制器。
@@ -77,7 +84,7 @@ class SharedEmoticonPanelController(
     private val sheetHost = PanelRootFrameLayout(
         hostContext,
         ::dispatchPanelTouch,
-        onRequestDismiss,
+        ::handleBackPressed,
     )
     private val drawerRoot = DrawerDismissLayout(
         hostContext,
@@ -86,13 +93,18 @@ class SharedEmoticonPanelController(
         ::expandDrawer,
         ::finishDrawerDrag,
     ).apply { preserveMediaColors() }
+    private val topSearchButton = ImageView(hostContext)
     private val topSettingsButton = ImageView(hostContext)
+    private val searchBarContainer = LinearLayout(hostContext)
+    private val searchInput = EditText(hostContext)
+    private val searchClearButton = TextView(hostContext)
     private val contentList = RecyclerView(hostContext)
     private val globalStatus = TextView(hostContext)
     private val globalProgress = ProgressBar(hostContext)
     private val previewOverlay = FrameLayout(hostContext)
     private val previewCard = FrameLayout(hostContext)
     private val previewImage = ImageView(hostContext).apply { preserveImageColors() }
+    private val previewLabel = TextView(hostContext)
     private val previewProgress = ProgressBar(hostContext)
     private val packScrubOverlay = PackScrubOverlay(
         context = hostContext,
@@ -131,6 +143,8 @@ class SharedEmoticonPanelController(
     private var scrubSelectedIndex = RecyclerView.NO_POSITION
     private var pendingLongPressScrub: Runnable? = null
     private var pendingScrubGridScroll: Runnable? = null
+    private var searchModeActive = false
+    private var searchQuery: String = ""
 
     val rootView: View
         get() = sheetHost
@@ -170,7 +184,7 @@ class SharedEmoticonPanelController(
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                if (packScrubOverlay.isPointInInteractionArea(event.rawX, event.rawY)) {
+                if (!searchModeActive && packScrubOverlay.isPointInInteractionArea(event.rawX, event.rawY)) {
                     contentList.stopScroll()
                     scrubBarTouchActive = true
                     scrubCandidate = true
@@ -229,11 +243,20 @@ class SharedEmoticonPanelController(
 
     fun dispose() {
         if (!destroyed.compareAndSet(false, true)) return
+        hideKeyboard()
         finishPackScrub()
         packScrubOverlay.dispose()
         finishTouchPreview("面板关闭")
         stopPreviewPreload()
         contentAdapter?.dispose()
+    }
+
+    private fun handleBackPressed() {
+        if (searchModeActive) {
+            exitSearchMode()
+        } else {
+            onRequestDismiss()
+        }
     }
 
     private fun buildContent() {
@@ -251,6 +274,24 @@ class SharedEmoticonPanelController(
                 )
             },
             FrameLayout.LayoutParams(dp(38), dp(4), Gravity.CENTER),
+        )
+        topSearchButton.apply {
+            setImageDrawable(SearchLensDrawable(secondaryColor))
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(7), dp(4), dp(7), dp(4))
+            contentDescription = "搜索表情"
+            isClickable = true
+            isFocusable = true
+            visibility = View.GONE
+            setOnClickListener {
+                if (searchModeActive) exitSearchMode() else enterSearchMode()
+            }
+        }
+        headerBar.addView(
+            topSearchButton,
+            FrameLayout.LayoutParams(dp(34), dp(26), Gravity.END or Gravity.CENTER_VERTICAL).apply {
+                marginEnd = dp(48)
+            },
         )
         topSettingsButton.apply {
             setImageDrawable(SettingsGearDrawable(secondaryColor))
@@ -272,6 +313,17 @@ class SharedEmoticonPanelController(
             headerBar,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(26)).apply {
                 topMargin = dp(2)
+            },
+        )
+
+        buildSearchBar()
+        drawerRoot.addView(
+            searchBarContainer,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                leftMargin = dp(12)
+                rightMargin = dp(12)
+                topMargin = dp(6)
+                bottomMargin = dp(4)
             },
         )
 
@@ -383,6 +435,30 @@ class SharedEmoticonPanelController(
                 ViewGroup.LayoutParams.MATCH_PARENT,
             ),
         )
+        previewLabel.apply {
+            visibility = View.GONE
+            gravity = Gravity.CENTER
+            textSize = 12.5f
+            setTextColor(Color.WHITE)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(dp(10), dp(4), dp(10), dp(5))
+            background = GradientDrawable().apply {
+                setColor(Color.argb(176, 18, 22, 30))
+                cornerRadii = floatArrayOf(
+                    0f, 0f, 0f, 0f,
+                    dp(17).toFloat(), dp(17).toFloat(), dp(17).toFloat(), dp(17).toFloat(),
+                )
+            }
+        }
+        previewCard.addView(
+            previewLabel,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM,
+            ),
+        )
         previewCard.addView(previewProgress, FrameLayout.LayoutParams(dp(42), dp(42), Gravity.CENTER))
         previewOverlay.addView(
             previewCard,
@@ -492,10 +568,108 @@ class SharedEmoticonPanelController(
         contentList.post { adapter.refreshTrailingSpace() }
     }
 
+    private fun buildSearchBar() {
+        searchBarContainer.apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+        }
+        searchInput.apply {
+            hint = "搜索表情名称、拼音首字母或包名"
+            textSize = 14f
+            setTextColor(foregroundColor)
+            setHintTextColor(secondaryColor)
+            isSingleLine = true
+            imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = GradientDrawable().apply {
+                setColor(tileSurfaceColor)
+                cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), tileBorderColor)
+            }
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                override fun afterTextChanged(s: Editable?) {
+                    searchQuery = s?.toString().orEmpty()
+                    if (searchModeActive) {
+                        contentAdapter?.updateSearchQuery(searchQuery)
+                    }
+                }
+            })
+            setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == EditorInfo.IME_ACTION_SEARCH) {
+                    hideKeyboard()
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+        searchClearButton.apply {
+            text = "取消"
+            textSize = 14f
+            setTextColor(secondaryColor)
+            setPadding(dp(12), dp(8), dp(4), dp(8))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { exitSearchMode() }
+        }
+        searchBarContainer.addView(
+            searchInput,
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        searchBarContainer.addView(
+            searchClearButton,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+    }
+
+    private fun enterSearchMode() {
+        if (searchModeActive || packs.isEmpty()) return
+        searchModeActive = true
+        finishPackScrub()
+        searchBarContainer.visibility = View.VISIBLE
+        if (drawerState != DrawerState.EXPANDED) {
+            animateDrawerState(DrawerState.EXPANDED)
+        }
+        applyPackBarVisibility()
+        contentAdapter?.setSearchActive(active = true, query = searchQuery)
+        contentAdapter?.loadAllRealPacksForSearch()
+        searchInput.requestFocus()
+        searchInput.post {
+            if (destroyed.get() || !searchModeActive) return@post
+            val imm = hostContext.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.showSoftInput(searchInput, InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
+
+    private fun exitSearchMode() {
+        if (!searchModeActive) return
+        searchModeActive = false
+        searchQuery = ""
+        if (searchInput.text.isNotEmpty()) {
+            searchInput.setText("")
+        }
+        hideKeyboard()
+        searchBarContainer.visibility = View.GONE
+        contentAdapter?.setSearchActive(active = false, query = "")
+        applyPackBarVisibility()
+    }
+
+    private fun hideKeyboard() {
+        runCatching {
+            val imm = hostContext.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.hideSoftInputFromWindow(searchInput.windowToken, 0)
+            searchInput.clearFocus()
+        }
+    }
+
     private fun applyPackBarVisibility() {
         val visible = packs.isNotEmpty()
+        topSearchButton.visibility = if (visible) View.VISIBLE else View.GONE
         topSettingsButton.visibility = if (visible) View.VISIBLE else View.GONE
-        packScrubOverlay.setModeVisible(visible)
+        packScrubOverlay.setModeVisible(visible && !searchModeActive)
         updateContentListPadding()
     }
 
@@ -505,7 +679,7 @@ class SharedEmoticonPanelController(
      * - 底部 padding = 悬浮胶囊净空 + 抽屉收起态伸出屏幕外的高度，保证可视区高度与末尾留白精确匹配。
      */
     private fun updateContentListPadding() {
-        val baseBottom = dp(PackScrubOverlay.CONTENT_BOTTOM_CLEARANCE_DP)
+        val baseBottom = if (searchModeActive) dp(16) else dp(PackScrubOverlay.CONTENT_BOTTOM_CLEARANCE_DP)
         val hiddenBottom = if (drawerState == DrawerState.COLLAPSED) {
             collapsedDrawerOffset().toInt().coerceAtLeast(0)
         } else {
@@ -543,14 +717,15 @@ class SharedEmoticonPanelController(
     }
 
     private fun syncActivePackFromScroll() {
-        // 用户正在操作底部快选胶囊时，禁止上方惯性回调抢占选中态与胶囊位置。
-        if (scrubBarTouchActive || packScrubActive) return
+        // 用户正在操作底部快选胶囊或处于搜索态时，禁止上方惯性回调抢占选中态与胶囊位置。
+        if (scrubBarTouchActive || packScrubActive || searchModeActive) return
         val first = contentLayoutManager?.findFirstVisibleItemPosition()
             ?.takeIf { it != RecyclerView.NO_POSITION } ?: return
         contentAdapter?.packPositionAt(first)?.let(::activatePack)
     }
 
     private fun maybeAutoExpandCollapsed(verticalDelta: Int) {
+        if (searchModeActive) return
         val layoutManager = contentLayoutManager ?: return
         val adapter = contentAdapter ?: return
         if (!autoExpandPending &&
@@ -634,6 +809,7 @@ class SharedEmoticonPanelController(
 
     private fun selectItem(item: SharedPanelItem, anchor: View) {
         if (!sending.compareAndSet(false, true)) return
+        if (searchModeActive) hideKeyboard()
         backend.onItemSelected(item, anchor, onRequestDismiss)
     }
 
@@ -643,7 +819,17 @@ class SharedEmoticonPanelController(
         previewDisposable?.dispose()
         previewDisposable = null
         previewImage.setImageDrawable(null)
-        previewImage.contentDescription = "表情预览"
+        previewImage.contentDescription = item.label?.takeIf(String::isNotBlank) ?: "表情预览"
+        val labelText = item.label?.takeIf(String::isNotBlank)
+        if (labelText != null) {
+            previewLabel.text = labelText
+            previewLabel.visibility = View.VISIBLE
+            previewImage.setPadding(dp(10), dp(10), dp(10), dp(30))
+        } else {
+            previewLabel.text = ""
+            previewLabel.visibility = View.GONE
+            previewImage.setPadding(dp(10))
+        }
         previewProgress.visibility = View.VISIBLE
         previewOverlay.visibility = View.VISIBLE
         imageWorker.execute {
@@ -703,6 +889,8 @@ class SharedEmoticonPanelController(
         previewDisposable = null
         previewImage.setImageDrawable(null)
         previewImage.contentDescription = null
+        previewLabel.text = ""
+        previewLabel.visibility = View.GONE
         previewProgress.visibility = View.GONE
         previewOverlay.visibility = View.GONE
     }
@@ -713,7 +901,9 @@ class SharedEmoticonPanelController(
         globalStatus.visibility = View.VISIBLE
         globalProgress.visibility = if (loading) View.VISIBLE else View.GONE
         contentList.visibility = View.GONE
+        topSearchButton.visibility = View.GONE
         topSettingsButton.visibility = View.GONE
+        searchBarContainer.visibility = View.GONE
         packScrubOverlay.setModeVisible(false)
     }
 
@@ -809,6 +999,9 @@ class SharedEmoticonPanelController(
         private val states = mutableSetOf<CellState>()
         private val sectionItems = mutableMapOf<Int, List<SharedPanelItem>>()
         private var visiblePacks = visibleSharedPanelPackPositions(allPacks, collapsedExpanded)
+        private var searchActive = false
+        private var activeSearchQuery = ""
+        private var searchResults: List<SharedPanelItem> = emptyList()
         private var entries = buildEntries()
         private var generation = 0
         private var memoryHits = 0
@@ -819,8 +1012,8 @@ class SharedEmoticonPanelController(
         override fun getItemCount(): Int = entries.size
 
         override fun getItemViewType(position: Int): Int = when (entries[position]) {
-            is ContentEntry.Header -> CONTENT_HEADER_TYPE
-            is ContentEntry.Item -> CONTENT_ITEM_TYPE
+            is ContentEntry.Header, is ContentEntry.SearchHeader -> CONTENT_HEADER_TYPE
+            is ContentEntry.Item, is ContentEntry.SearchItem -> CONTENT_ITEM_TYPE
             ContentEntry.Footer -> CONTENT_FOOTER_TYPE
         }
 
@@ -881,9 +1074,18 @@ class SharedEmoticonPanelController(
                     allPacks[entry.packPosition],
                     sectionItems[entry.packPosition]?.size,
                 )
+                is ContentEntry.SearchHeader -> (holder as HeaderHolder).bindCustom(
+                    title = entry.title,
+                    countValue = entry.count,
+                )
                 is ContentEntry.Item -> bindItem(
                     (holder as ItemHolder).image,
                     sectionItems[entry.packPosition]?.getOrNull(entry.itemPosition),
+                    position,
+                )
+                is ContentEntry.SearchItem -> bindItem(
+                    (holder as ItemHolder).image,
+                    searchResults.getOrNull(entry.resultIndex),
                     position,
                 )
                 ContentEntry.Footer -> (holder as FooterHolder).bind(trailingSpaceHeight())
@@ -895,7 +1097,7 @@ class SharedEmoticonPanelController(
         }
 
         fun isHeader(position: Int): Boolean = when (entries.getOrNull(position)) {
-            is ContentEntry.Header, ContentEntry.Footer -> true
+            is ContentEntry.Header, is ContentEntry.SearchHeader, ContentEntry.Footer -> true
             else -> false
         }
 
@@ -905,13 +1107,16 @@ class SharedEmoticonPanelController(
         fun packPositionAt(adapterPosition: Int): Int? = when (val entry = entries.getOrNull(adapterPosition)) {
             is ContentEntry.Header -> entry.packPosition
             is ContentEntry.Item -> entry.packPosition
+            is ContentEntry.SearchHeader, is ContentEntry.SearchItem -> null
             ContentEntry.Footer -> visiblePacks.lastOrNull()
             null -> null
         }
 
         fun itemAtAdapterPosition(adapterPosition: Int): SharedPanelItem? =
-            (entries.getOrNull(adapterPosition) as? ContentEntry.Item)?.let { entry ->
-                sectionItems[entry.packPosition]?.getOrNull(entry.itemPosition)
+            when (val entry = entries.getOrNull(adapterPosition)) {
+                is ContentEntry.Item -> sectionItems[entry.packPosition]?.getOrNull(entry.itemPosition)
+                is ContentEntry.SearchItem -> searchResults.getOrNull(entry.resultIndex)
+                else -> null
             }
 
         fun itemsForPack(packPosition: Int): List<SharedPanelItem>? = sectionItems[packPosition]
@@ -966,13 +1171,95 @@ class SharedEmoticonPanelController(
             }
         }
 
+        fun setSearchActive(active: Boolean, query: String) {
+            searchActive = active
+            activeSearchQuery = query
+            recomputeSearchResults()
+            entries = buildEntries()
+            notifyDataSetChanged()
+            contentLayoutManager?.scrollToPositionWithOffset(0, 0)
+        }
+
+        fun updateSearchQuery(query: String) {
+            activeSearchQuery = query
+            if (!searchActive) return
+            recomputeSearchResults()
+            entries = buildEntries()
+            notifyDataSetChanged()
+            contentLayoutManager?.scrollToPositionWithOffset(0, 0)
+        }
+
+        fun loadAllRealPacksForSearch() {
+            val requestGeneration = generation
+            allPacks.indices.forEach { packPosition ->
+                val pack = allPacks[packPosition]
+                if (!pack.writable) return@forEach
+                if (sectionItems[packPosition] != null) return@forEach
+                val cached = backend.cacheStore.cachedItems(revision, pack)
+                if (cached != null) {
+                    applyItems(packPosition, cached)
+                    return@forEach
+                }
+                metadataWorker.execute {
+                    runCatching { backend.loadItems(pack) }
+                        .onSuccess { items ->
+                            backend.cacheStore.putItems(revision, pack, items)
+                            mainHandler.post {
+                                if (!destroyed.get() && generation == requestGeneration) {
+                                    applyItems(packPosition, items)
+                                }
+                            }
+                        }.onFailure { error ->
+                            backend.log("搜索预加载表情分组失败：${pack.displayName}", error)
+                        }
+                }
+            }
+        }
+
+        private fun recomputeSearchResults() {
+            if (!searchActive) {
+                searchResults = emptyList()
+                return
+            }
+            val query = activeSearchQuery.trim()
+            if (query.isEmpty()) {
+                searchResults = emptyList()
+                return
+            }
+            val matches = mutableListOf<Triple<SearchMatchTier, Int, SharedPanelItem>>()
+            var sequenceIndex = 0
+            allPacks.indices.forEach { packPosition ->
+                val pack = allPacks[packPosition]
+                if (!pack.writable) return@forEach
+                val items = sectionItems[packPosition].orEmpty()
+                items.forEach { item ->
+                    val tier = EmoticonSearchMatcher.matchPanelItem(
+                        label = item.label,
+                        packName = pack.displayName,
+                        query = query,
+                    )
+                    if (tier != null) {
+                        matches += Triple(tier, sequenceIndex++, item)
+                    }
+                }
+            }
+            matches.sortWith(compareBy<Triple<SearchMatchTier, Int, SharedPanelItem>> { it.first.ordinal }.thenBy { it.second })
+            searchResults = matches.map { it.third }
+        }
+
         private fun applyItems(packPosition: Int, items: List<SharedPanelItem>) {
             if (sectionItems[packPosition] == items) return
+            sectionItems[packPosition] = items
+            if (searchActive) {
+                recomputeSearchResults()
+                entries = buildEntries()
+                notifyDataSetChanged()
+                return
+            }
             val header = headerPositionForPack(packPosition)
             val expected = entries.count { entry ->
                 entry is ContentEntry.Item && entry.packPosition == packPosition
             }
-            sectionItems[packPosition] = items
             if (header != null && expected == items.size) {
                 notifyItemRangeChanged(header, items.size + 1)
                 if (packPosition == visiblePacks.lastOrNull()) refreshTrailingSpace()
@@ -995,13 +1282,26 @@ class SharedEmoticonPanelController(
             }
         }
 
-        private fun buildEntries(): List<ContentEntry> = buildList {
-            visiblePacks.forEach { packPosition ->
-                add(ContentEntry.Header(packPosition))
-                val itemCount = sectionItems[packPosition]?.size ?: allPacks[packPosition].itemCount
-                repeat(itemCount) { itemPosition -> add(ContentEntry.Item(packPosition, itemPosition)) }
+        private fun buildEntries(): List<ContentEntry> = if (searchActive) {
+            buildList {
+                val trimmed = activeSearchQuery.trim()
+                val title = when {
+                    trimmed.isEmpty() -> "输入关键词搜索表情名称、首字母或包名"
+                    searchResults.isEmpty() -> "没有找到匹配的表情"
+                    else -> "搜索结果"
+                }
+                add(ContentEntry.SearchHeader(title, searchResults.size))
+                repeat(searchResults.size) { index -> add(ContentEntry.SearchItem(index)) }
             }
-            add(ContentEntry.Footer)
+        } else {
+            buildList {
+                visiblePacks.forEach { packPosition ->
+                    add(ContentEntry.Header(packPosition))
+                    val itemCount = sectionItems[packPosition]?.size ?: allPacks[packPosition].itemCount
+                    repeat(itemCount) { itemPosition -> add(ContentEntry.Item(packPosition, itemPosition)) }
+                }
+                add(ContentEntry.Footer)
+            }
         }
 
         private fun captureAnchor(): ContentAnchor? {
@@ -1020,11 +1320,13 @@ class SharedEmoticonPanelController(
 
         private fun entryKey(entry: ContentEntry): String = when (entry) {
             is ContentEntry.Header -> "header:${allPacks[entry.packPosition].id}"
+            is ContentEntry.SearchHeader -> "search_header:${entry.title}"
             is ContentEntry.Item -> {
                 val pack = allPacks[entry.packPosition]
                 val item = sectionItems[entry.packPosition]?.getOrNull(entry.itemPosition)
                 "item:${pack.id}:${item?.packId.orEmpty()}:${item?.id ?: entry.itemPosition}"
             }
+            is ContentEntry.SearchItem -> "search_item:${entry.resultIndex}"
             ContentEntry.Footer -> "footer"
         }
 
@@ -1172,7 +1474,18 @@ class SharedEmoticonPanelController(
 
             fun bind(pack: SharedPanelPack, loadedCount: Int?) {
                 name.text = if (pack.collapsed) "${pack.displayName} · 折叠" else pack.displayName
+                count.visibility = View.VISIBLE
                 count.text = (loadedCount ?: pack.itemCount).toString()
+            }
+
+            fun bindCustom(title: String, countValue: Int) {
+                name.text = title
+                if (countValue > 0) {
+                    count.visibility = View.VISIBLE
+                    count.text = countValue.toString()
+                } else {
+                    count.visibility = View.GONE
+                }
             }
         }
 
@@ -1413,7 +1726,9 @@ class SharedEmoticonPanelController(
 
     private sealed interface ContentEntry {
         data class Header(val packPosition: Int) : ContentEntry
+        data class SearchHeader(val title: String, val count: Int) : ContentEntry
         data class Item(val packPosition: Int, val itemPosition: Int) : ContentEntry
+        data class SearchItem(val resultIndex: Int) : ContentEntry
         data object Footer : ContentEntry
     }
 
@@ -1571,6 +1886,46 @@ class SharedEmoticonPanelController(
             DOWN,
             EXPAND,
         }
+    }
+
+    private class SearchLensDrawable(color: Int) : Drawable() {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+
+        override fun draw(canvas: Canvas) {
+            val scale = minOf(bounds.width(), bounds.height()) / 24f
+            if (scale <= 0f) return
+            paint.strokeWidth = 2.0f * scale
+            val cx = bounds.centerX().toFloat() - 1.5f * scale
+            val cy = bounds.centerY().toFloat() - 1.5f * scale
+            val radius = 6.2f * scale
+            canvas.drawCircle(cx, cy, radius, paint)
+            val startOffset = radius * 0.72f
+            canvas.drawLine(
+                cx + startOffset,
+                cy + startOffset,
+                cx + 9.2f * scale,
+                cy + 9.2f * scale,
+                paint,
+            )
+        }
+
+        override fun setAlpha(alpha: Int) {
+            paint.alpha = alpha
+            invalidateSelf()
+        }
+
+        override fun setColorFilter(colorFilter: ColorFilter?) {
+            paint.colorFilter = colorFilter
+            invalidateSelf()
+        }
+
+        @Deprecated("Android Drawable 兼容接口")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
 
     private class SettingsGearDrawable(color: Int) : Drawable() {

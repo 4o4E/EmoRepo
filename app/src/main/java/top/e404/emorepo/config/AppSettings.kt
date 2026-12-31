@@ -47,7 +47,17 @@ data class AppSettings(
     val wechatAccessibilityStaticToGif: Boolean = false,
     val floatingBallLabel: String = DEFAULT_FLOATING_BALL_LABEL,
     val telemetryEnabled: Boolean = true,
+    val recordUsageHistory: Boolean = false,
+    val sortByFrequency: Boolean = false,
+    val qqInputSuggestionEnabled: Boolean = false,
 ) {
+    /** 实际生效的常用排序开关：仅在「记录使用明细」开启时允许启用。 */
+    val effectiveSortByFrequency: Boolean
+        get() = recordUsageHistory && sortByFrequency
+
+    /** QQ 输入框实时联想仅在 QQ 未关闭且联想开关开启时生效。 */
+    fun isQqInputSuggestionEnabledFor(mode: QqIntegrationMode): Boolean =
+        qqIntegrationMode == mode && mode != QqIntegrationMode.DISABLED && qqInputSuggestionEnabled
     /** 返回该前台包名对应的无障碍悬浮窗唤起方式；未启用无障碍悬浮窗时返回 null。 */
     fun overlayTriggerForPackage(packageName: String): OverlayTriggerMode? = when (packageName) {
         QQ_PACKAGE_NAME ->
@@ -118,6 +128,7 @@ fun AppSettings.validated(): AppSettings {
         deviceId = setup.deviceId,
         commitMessage = commitMessage.trim(),
         floatingBallLabel = normalizedLabel,
+        sortByFrequency = recordUsageHistory && sortByFrequency,
     )
 }
 

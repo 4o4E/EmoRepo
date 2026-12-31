@@ -15,9 +15,12 @@ import top.e404.emorepo.ipc.EmoRepoIpcContract
 import top.e404.emorepo.ipc.RepositoryRevisionTracker
 import top.e404.emorepo.ipc.VirtualPanelItem
 import top.e404.emorepo.ipc.selectRecentlyAddedItems
+import top.e404.emorepo.protocol.usage.FrecencyScorer
+import top.e404.emorepo.protocol.usage.UsageKey
 import top.e404.emorepo.repository.EmoticonPack
 import top.e404.emorepo.repository.EmoticonRepository
 import top.e404.emorepo.repository.RecentUsageRepository
+import top.e404.emorepo.repository.UsageHistoryRepository
 
 /**
  * App 进程无障碍悬浮窗使用的本地面板后端：
@@ -41,7 +44,12 @@ class LocalPanelBackend(
         val settings = settingsStore.load()
         val revision = revisionTracker.revision(repositoryRoot)
         val packs = repository.listPacks()
-        val recentItems = resolveRecentItems(packs, settings.deviceId, settings.recentMaximumRecords)
+        val recentItems = resolveRecentItems(
+            packs = packs,
+            deviceId = settings.deviceId,
+            maximumRecords = settings.recentMaximumRecords,
+            sortByFrequency = settings.effectiveSortByFrequency,
+        )
         val recentlyAddedItems = selectRecentlyAddedItems(packs, recentItems) { item ->
             repository.imageFile(item.packId, item.record.name).isFile
         }
@@ -102,6 +110,7 @@ class LocalPanelBackend(
             revision = revision,
             packs = panelPacks,
             scrubWidthPercent = settings.qqPanelScrubWidthPercent,
+            sortByFrequency = settings.effectiveSortByFrequency,
         )
     }
 
@@ -109,15 +118,34 @@ class LocalPanelBackend(
         val settings = settingsStore.load()
         val items = when (pack.id) {
             EmoRepoIpcContract.VIRTUAL_RECENT_PACK_ID ->
-                resolveRecentItems(repository.listPacks(), settings.deviceId, settings.recentMaximumRecords)
+                resolveRecentItems(
+                    packs = repository.listPacks(),
+                    deviceId = settings.deviceId,
+                    maximumRecords = settings.recentMaximumRecords,
+                    sortByFrequency = settings.effectiveSortByFrequency,
+                )
             EmoRepoIpcContract.VIRTUAL_RECENTLY_ADDED_PACK_ID -> {
                 val packs = repository.listPacks()
                 selectRecentlyAddedItems(
                     packs,
-                    resolveRecentItems(packs, settings.deviceId, settings.recentMaximumRecords),
+                    resolveRecentItems(
+                        packs = packs,
+                        deviceId = settings.deviceId,
+                        maximumRecords = settings.recentMaximumRecords,
+                        sortByFrequency = settings.effectiveSortByFrequency,
+                    ),
                 ) { item -> repository.imageFile(item.packId, item.record.name).isFile }
             }
-            else -> repository.getPack(pack.id).records.map { record -> VirtualPanelItem(pack.id, record) }
+            else -> {
+                val records = repository.getPack(pack.id).records
+                val ordered = if (settings.effectiveSortByFrequency) {
+                    val scores = UsageHistoryRepository(repositoryRoot, settings.deviceId).computeScores()
+                    FrecencyScorer.rankPackRecords(pack.id, records, scores)
+                } else {
+                    records
+                }
+                ordered.map { record -> VirtualPanelItem(pack.id, record) }
+            }
         }
         return items.map { item ->
             val file = repository.imageFile(item.packId, item.record.name)
@@ -127,6 +155,7 @@ class LocalPanelBackend(
                 mimeType = mimeType(item.record.ext),
                 animated = isAnimated(file, item.record.ext),
                 packId = item.packId,
+                label = item.record.label,
             )
         }
     }
@@ -194,7 +223,24 @@ class LocalPanelBackend(
         packs: List<EmoticonPack>,
         deviceId: String,
         maximumRecords: Int,
+        sortByFrequency: Boolean,
     ): List<VirtualPanelItem> {
+        if (sortByFrequency) {
+            if (maximumRecords <= 0) return emptyList()
+            val scores = UsageHistoryRepository(repositoryRoot, deviceId).computeScores()
+            val candidates = packs.flatMap { pack ->
+                pack.records.mapNotNull { record ->
+                    if (!repository.imageFile(pack.name, record.name).isFile) null
+                    else VirtualPanelItem(pack.name, record)
+                }
+            }
+            return FrecencyScorer.rankFrequentItems(
+                items = candidates,
+                keyOf = { item -> UsageKey(item.packId, item.record.name) },
+                scores = scores,
+                limit = maximumRecords,
+            )
+        }
         val byName = packs.associateBy { it.name }
         return RecentUsageRepository(repositoryRoot, deviceId, maximumRecords)
             .readMerged()

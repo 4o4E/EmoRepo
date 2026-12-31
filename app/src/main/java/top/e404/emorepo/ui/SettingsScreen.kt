@@ -224,6 +224,37 @@ fun SettingsScreen(
 
         item {
             SettingsGroup("使用记录") {
+                SettingsSwitchRow(
+                    icon = SettingsIcons.History,
+                    title = "记录使用明细",
+                    subtitle = "独立保存近 30 天使用明细与超期按月统计，关闭时停记并保留已有历史",
+                    checked = current.recordUsageHistory,
+                    onCheckedChange = { checked ->
+                        state.updateUsageSortingSettings(
+                            recordUsageHistory = checked,
+                            sortByFrequency = if (checked) current.sortByFrequency else false,
+                        )
+                    },
+                )
+                SettingsGroupDivider()
+                SettingsSwitchRow(
+                    icon = SettingsIcons.Sort,
+                    title = "按常用度排序",
+                    subtitle = if (current.recordUsageHistory) {
+                        "开启后常用表情与表情包内均按常用度自动排序，保留原始顺序，开启期间无法手动排序"
+                    } else {
+                        "请先开启「记录使用明细」；开启后保留原始顺序，启用期间无法手动排序"
+                    },
+                    checked = current.effectiveSortByFrequency,
+                    enabled = current.recordUsageHistory,
+                    onCheckedChange = { checked ->
+                        state.updateUsageSortingSettings(
+                            recordUsageHistory = current.recordUsageHistory,
+                            sortByFrequency = checked,
+                        )
+                    },
+                )
+                SettingsGroupDivider()
                 SettingsNavigationRow(
                     icon = SettingsIcons.Device,
                     title = "设备 ID",
@@ -268,6 +299,20 @@ fun SettingsScreen(
                     subtitle = qqSummary,
                     selected = selectedDetail == SettingsDetailPane.QQ_INTEGRATION,
                     onClick = onOpenQqIntegration,
+                )
+                SettingsGroupDivider()
+                val qqActive = current.qqIntegrationMode != QqIntegrationMode.DISABLED
+                SettingsSwitchRow(
+                    icon = SettingsIcons.AutoAwesome,
+                    title = "QQ 输入联想表情",
+                    subtitle = if (qqActive) {
+                        "在 QQ 聊天框输入表情名或首字母，长按候选可预览"
+                    } else {
+                        "开启 QQ LSPosed 或无障碍接入后生效"
+                    },
+                    checked = current.qqInputSuggestionEnabled,
+                    enabled = qqActive,
+                    onCheckedChange = state::updateQqInputSuggestionEnabled,
                 )
                 SettingsGroupDivider()
                 val wechatSummary = if (current.wechatIntegrationMode == WechatIntegrationMode.ACCESSIBILITY) {

@@ -79,7 +79,7 @@ object RootIndexJsonlCodec {
 
     private fun validateRecord(record: PackIndexRecord, location: String) {
         ProtocolNames.requireSafeSegment(record.name, "$location name")
-        if (record.name == "recent" || record.name == ".git" || record.name.startsWith(".")) {
+        if (ProtocolNames.isReservedRootName(record.name)) {
             throw ProtocolException("$location name is reserved: ${record.name}")
         }
     }

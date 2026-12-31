@@ -22,8 +22,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.Label
+import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Analytics
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
@@ -594,4 +597,7 @@ internal object SettingsIcons {
     val MoreVert: ImageVector = Icons.Outlined.MoreVert
     val Download: ImageVector = Icons.Outlined.Download
     val Share: ImageVector = Icons.Outlined.Share
+    val Sort: ImageVector = Icons.AutoMirrored.Outlined.Sort
+    val Label: ImageVector = Icons.AutoMirrored.Outlined.Label
+    val AutoAwesome: ImageVector = Icons.Outlined.AutoAwesome
 }

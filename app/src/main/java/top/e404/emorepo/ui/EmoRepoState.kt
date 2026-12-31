@@ -31,7 +31,11 @@ import top.e404.emorepo.config.OverlayTriggerMode
 import top.e404.emorepo.config.QqIntegrationMode
 import top.e404.emorepo.config.SettingsStore
 import top.e404.emorepo.config.WechatIntegrationMode
+import top.e404.emorepo.protocol.index.EmoticonRecord
 import top.e404.emorepo.protocol.pack.PackIndexRecord
+import top.e404.emorepo.protocol.usage.FrecencyScore
+import top.e404.emorepo.protocol.usage.FrecencyScorer
+import top.e404.emorepo.protocol.usage.UsageKey
 import top.e404.emorepo.config.SetupInput
 import top.e404.emorepo.config.SyncStatus
 import top.e404.emorepo.config.RepositoryMaintenanceStatus
@@ -60,6 +64,7 @@ import top.e404.emorepo.repository.ManagementItemResult
 import top.e404.emorepo.repository.ManagementStatus
 import top.e404.emorepo.repository.RecentUsageRepository
 import top.e404.emorepo.repository.RepositoryLocks
+import top.e404.emorepo.repository.UsageHistoryRepository
 import top.e404.emorepo.repository.readImportBytes
 import top.e404.emorepo.security.KeystoreTokenStore
 import top.e404.emorepo.update.AppUpdatePhase
@@ -92,6 +97,8 @@ class EmoRepoState(
     val repository = EmoticonRepository(repositoryDirectory)
 
     var packs by mutableStateOf<List<EmoticonPack>>(emptyList())
+        private set
+    var usageScores by mutableStateOf<Map<UsageKey, FrecencyScore>>(emptyMap())
         private set
     var settings by mutableStateOf(settingsStore.load())
         private set
@@ -152,6 +159,7 @@ class EmoRepoState(
             }
             result.onSuccess {
                 packs = it
+                refreshUsageScoresAsync()
                 DiagnosticLogger.info("ui_state", "reload_succeeded", fields = mapOf("packCount" to it.size))
             }.onFailure { error ->
                 DiagnosticLogger.error("ui_state", "reload_failed", "读取仓库失败", error = error)
@@ -168,6 +176,7 @@ class EmoRepoState(
             val result = withContext(Dispatchers.IO) { runCatching { repository.listPacks() } }
             result.onSuccess {
                 packs = it
+                refreshUsageScoresAsync()
                 DiagnosticLogger.info(
                     "ui_state",
                     "repository_change_applied",
@@ -395,6 +404,100 @@ class EmoRepoState(
         }
     }
 
+    /** 返回包内展示顺序：开启常用排序时按 Frecency 降序 + 原序兜底，否则保持 index.jsonl 原序。 */
+    fun displayedPackRecords(pack: EmoticonPack): List<EmoticonRecord> =
+        if (settings.effectiveSortByFrequency) {
+            FrecencyScorer.rankPackRecords(pack.name, pack.records, usageScores)
+        } else {
+            pack.records
+        }
+
+    fun updateUsageSortingSettings(
+        recordUsageHistory: Boolean = settings.recordUsageHistory,
+        sortByFrequency: Boolean = settings.sortByFrequency,
+    ) {
+        val effectiveSort = recordUsageHistory && sortByFrequency
+        if (
+            settings.recordUsageHistory == recordUsageHistory &&
+            settings.sortByFrequency == effectiveSort
+        ) return
+        val updated = settings.copy(
+            recordUsageHistory = recordUsageHistory,
+            sortByFrequency = effectiveSort,
+        ).validated()
+        settings = updated
+        scope.launch {
+            withContext(Dispatchers.IO) { settingsStore.save(updated) }
+            context.contentResolver.notifyChange(EmoRepoIpcContract.REVISION_URI, null)
+            refreshUsageScoresAsync()
+            EmoRepoAccessibilityService.refreshFromSettings()
+            DiagnosticLogger.info(
+                "settings",
+                "usage_sorting_saved",
+                fields = mapOf(
+                    "recordUsageHistory" to recordUsageHistory,
+                    "sortByFrequency" to effectiveSort,
+                ),
+            )
+        }
+    }
+
+    fun updateQqInputSuggestionEnabled(enabled: Boolean) {
+        if (settings.qqInputSuggestionEnabled == enabled) return
+        val updated = settings.copy(qqInputSuggestionEnabled = enabled).validated()
+        settings = updated
+        scope.launch {
+            withContext(Dispatchers.IO) { settingsStore.save(updated) }
+            context.contentResolver.notifyChange(EmoRepoIpcContract.REVISION_URI, null)
+            EmoRepoAccessibilityService.refreshFromSettings()
+            DiagnosticLogger.info(
+                "settings",
+                "qq_input_suggestion_saved",
+                fields = mapOf("enabled" to enabled),
+            )
+        }
+    }
+
+    fun updateEmoticonLabel(
+        packName: String,
+        md5: String,
+        rawLabel: String?,
+        onSuccess: () -> Unit = {},
+    ) {
+        manage(
+            operationName = "update_emoticon_label",
+            operation = {
+                val updatedPack = updateLabel(packName, md5, rawLabel)
+                val updatedLabel = updatedPack.records.firstOrNull { it.md5 == md5 }?.label
+                if (updatedLabel == null) "已清除表情名称" else "已命名为「$updatedLabel」"
+            },
+            onSuccess = {
+                context.contentResolver.notifyChange(EmoRepoIpcContract.REVISION_URI, null)
+                onSuccess()
+            },
+        )
+    }
+
+    private fun refreshUsageScoresAsync() {
+        if (setupRequired) {
+            usageScores = emptyMap()
+            return
+        }
+        val currentSettings = settings
+        if (!currentSettings.effectiveSortByFrequency) {
+            usageScores = emptyMap()
+            return
+        }
+        scope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching {
+                    UsageHistoryRepository(repositoryDirectory, currentSettings.deviceId).computeScores()
+                }.getOrDefault(emptyMap())
+            }
+            usageScores = loaded
+        }
+    }
+
     /** 文本与数值配置修改后的后台静默自动保存，不弹全屏转圈或提示条打断输入。 */
     fun autoSaveSettings(updated: AppSettings) {
         val previous = settings
@@ -418,6 +521,10 @@ class EmoRepoState(
                                     repositoryDirectory,
                                     previous.deviceId,
                                     previous.recentMaximumRecords,
+                                ).renameDevice(candidate.deviceId)
+                                UsageHistoryRepository(
+                                    repositoryDirectory,
+                                    previous.deviceId,
                                 ).renameDevice(candidate.deviceId)
                             }
                             RecentUsageRepository(
@@ -464,6 +571,10 @@ class EmoRepoState(
                                 repositoryDirectory,
                                 settings.deviceId,
                                 settings.recentMaximumRecords,
+                            ).renameDevice(valid.deviceId)
+                            UsageHistoryRepository(
+                                repositoryDirectory,
+                                settings.deviceId,
                             ).renameDevice(valid.deviceId)
                         }
                         RecentUsageRepository(
@@ -531,6 +642,7 @@ class EmoRepoState(
                     GitSyncScheduler.requestAfterModification(context)
                 }
                 packs = withContext(Dispatchers.IO) { repository.listPacks() }
+                refreshUsageScoresAsync()
                 withContext(Dispatchers.IO) { GitMaintenanceScheduler.requestAutomaticIfNeeded(context) }
                 refreshRepositoryStatus()
                 message = if (outcome.warnings.isEmpty()) "同步完成" else {

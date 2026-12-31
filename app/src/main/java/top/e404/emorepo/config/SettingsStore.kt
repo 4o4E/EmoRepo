@@ -92,6 +92,10 @@ class SettingsStore(context: Context) {
                 ?.let { raw -> runCatching { validateFloatingBallLabel(raw) }.getOrNull() }
                 ?: DEFAULT_FLOATING_BALL_LABEL,
             telemetryEnabled = preferences.getBoolean(KEY_TELEMETRY_ENABLED, true),
+            recordUsageHistory = preferences.getBoolean(KEY_RECORD_USAGE_HISTORY, false),
+            sortByFrequency = preferences.getBoolean(KEY_RECORD_USAGE_HISTORY, false) &&
+                preferences.getBoolean(KEY_SORT_BY_FREQUENCY, false),
+            qqInputSuggestionEnabled = preferences.getBoolean(KEY_QQ_INPUT_SUGGESTION_ENABLED, false),
         )
     }
 
@@ -118,6 +122,9 @@ class SettingsStore(context: Context) {
             putBoolean(KEY_WECHAT_ACCESSIBILITY_STATIC_TO_GIF, valid.wechatAccessibilityStaticToGif)
             putString(KEY_FLOATING_BALL_LABEL, valid.floatingBallLabel)
             putBoolean(KEY_TELEMETRY_ENABLED, valid.telemetryEnabled)
+            putBoolean(KEY_RECORD_USAGE_HISTORY, valid.recordUsageHistory)
+            putBoolean(KEY_SORT_BY_FREQUENCY, valid.effectiveSortByFrequency)
+            putBoolean(KEY_QQ_INPUT_SUGGESTION_ENABLED, valid.qqInputSuggestionEnabled)
         }
     }
 
@@ -220,6 +227,9 @@ class SettingsStore(context: Context) {
         private const val KEY_WECHAT_ACCESSIBILITY_STATIC_TO_GIF = "wechat_accessibility_static_to_gif"
         private const val KEY_FLOATING_BALL_LABEL = "floating_ball_label"
         private const val KEY_TELEMETRY_ENABLED = "telemetry_enabled"
+        private const val KEY_RECORD_USAGE_HISTORY = "record_usage_history"
+        private const val KEY_SORT_BY_FREQUENCY = "sort_by_frequency"
+        private const val KEY_QQ_INPUT_SUGGESTION_ENABLED = "qq_input_suggestion_enabled"
         private const val KEY_TELEMETRY_INSTALL_ID = "telemetry_install_id"
         private const val KEY_FLOATING_BALL_SNAP_RIGHT = "floating_ball_snap_right"
         private const val KEY_FLOATING_BALL_VERTICAL_FRACTION = "floating_ball_vertical_fraction"
