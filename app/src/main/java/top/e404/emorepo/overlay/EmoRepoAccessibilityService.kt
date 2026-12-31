@@ -304,6 +304,7 @@ class EmoRepoAccessibilityService : AccessibilityService() {
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.BOTTOM
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
         }
         val windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         runCatching {

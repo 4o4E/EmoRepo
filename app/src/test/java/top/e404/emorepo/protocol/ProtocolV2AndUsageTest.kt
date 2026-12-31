@@ -16,7 +16,9 @@ import top.e404.emorepo.config.AppSettings
 import top.e404.emorepo.config.QqIntegrationMode
 import top.e404.emorepo.config.validated
 import top.e404.emorepo.git.ProtocolConflictResolver
+import top.e404.emorepo.panel.filterSharedPanelItems
 import top.e404.emorepo.panel.SharedPanelItem
+import top.e404.emorepo.panel.SharedPanelPack
 import top.e404.emorepo.panel.selectInputSuggestions
 import top.e404.emorepo.protocol.index.EmoticonRecord
 import top.e404.emorepo.protocol.index.IndexJsonlCodec
@@ -459,6 +461,20 @@ class ProtocolV2AndUsageTest {
         val itemNoLabel = SharedPanelItem("3", "3.png", "image/png", false, "p", label = null)
         val suggested = selectInputSuggestions(listOf(listOf(itemPrefix, itemNoLabel, itemExact)), "hh")
         assertEquals(listOf("1", "2"), suggested.map { it.id })
+    }
+
+    @Test
+    fun panelSearchPreservesPackageContentsAndOrder() {
+        val pack = SharedPanelPack("pack", "日常", null, null, false, 3, writable = true, collapsed = true)
+        val items = listOf(
+            SharedPanelItem("1", "1.png", "image/png", false, "pack", "小猫"),
+            SharedPanelItem("2", "2.png", "image/png", false, "pack"),
+            SharedPanelItem("3", "3.png", "image/png", false, "pack", "猫"),
+        )
+        assertEquals(items, filterSharedPanelItems(pack, items, "rc"))
+        assertEquals(listOf(items[0], items[2]), filterSharedPanelItems(pack, items, "mao"))
+        assertEquals(emptyList<SharedPanelItem>(), filterSharedPanelItems(pack, items, "dog"))
+        assertEquals(emptyList<SharedPanelItem>(), filterSharedPanelItems(pack.copy(writable = false), items, "mao"))
     }
 
     @Test

@@ -6,7 +6,7 @@ import top.e404.emorepo.protocol.ProtocolNames
 
 /**
  * 搜索匹配优先级（ordinal 越小优先级越高）：
- * 面板搜索优先展示 label 命中，再展示仅包名命中；输入框联想仅使用 LABEL_* 分级。
+ * 单项匹配优先返回 label 命中，再匹配包名。输入框联想仅使用 LABEL_* 分级。
  */
 enum class SearchMatchTier {
     LABEL_EXACT,

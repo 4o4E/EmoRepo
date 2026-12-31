@@ -6,6 +6,7 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import top.e404.emorepo.ipc.EmoRepoIpcContract
+import top.e404.emorepo.protocol.search.EmoticonSearchMatcher
 
 data class SharedPanelPack(
     val id: String,
@@ -26,6 +27,17 @@ data class SharedPanelItem(
     val packId: String,
     val label: String? = null,
 )
+
+/** 包名命中展示整包，表情名称命中时保留包内原有顺序。 */
+internal fun filterSharedPanelItems(
+    pack: SharedPanelPack,
+    items: List<SharedPanelItem>,
+    query: String,
+): List<SharedPanelItem> = when {
+    !pack.writable -> emptyList()
+    EmoticonSearchMatcher.matchPanelItem(null, pack.displayName, query) != null -> items
+    else -> items.filter { EmoticonSearchMatcher.matchPanelItem(it.label, "", query) != null }
+}
 
 data class SharedPanelSnapshot(
     val columns: Int,
