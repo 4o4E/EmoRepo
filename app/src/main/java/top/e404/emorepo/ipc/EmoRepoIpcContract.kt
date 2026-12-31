@@ -46,6 +46,7 @@ object EmoRepoIpcContract {
 
     const val RESULT_STATUS = "result_status"
     const val RESULT_MESSAGE = "result_message"
+    const val RESULT_LOCAL_COMMIT_WARNING = "result_local_commit_warning"
     const val RESULT_ITEM_ID = "result_item_id"
     const val RESULT_FILE_NAME = "result_file_name"
     const val RESULT_SUCCESS_COUNT = "result_success_count"

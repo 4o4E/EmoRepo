@@ -9,6 +9,7 @@ import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.lib.PersonIdent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -19,6 +20,7 @@ import top.e404.emorepo.protocol.index.IndexJsonlCodec
 import top.e404.emorepo.protocol.pack.PackIndexRecord
 import top.e404.emorepo.protocol.pack.RootIndexJsonlCodec
 import top.e404.emorepo.repository.EmoticonRepository
+import top.e404.emorepo.repository.PackDirectoryMismatchException
 import top.e404.emorepo.repository.RecentUsageRepository
 import top.e404.emorepo.repository.RepositoryLocks
 
@@ -66,6 +68,52 @@ class JGitRepositoryServiceTest {
         assertFalse(File(verified, "version.json").exists())
         assertFalse(File(verified, "usage").exists())
         assertFalse(File(verified, "recent").exists())
+    }
+
+    @Test
+    fun `sync migrates empty trial version history pulled into a v3 repository`() {
+        val remote = createRemoteWithInitialCommit { root ->
+            createEmptyPack(root, "cats")
+            File(root, "index.jsonl").writeText(RootIndexJsonlCodec.encode(listOf(PackIndexRecord("cats"))))
+            File(root, "__emorepo_version.json").writeText("{\"version\":3}\n")
+        }
+        val local = clone(remote, "v3-local")
+        val olderClient = clone(remote, "old-client")
+        File(olderClient, "usage").mkdir()
+        File(olderClient, "usage/phone.jsonl").writeText("")
+        Git.open(olderClient).use { git ->
+            git.add().addFilepattern("usage").call()
+            val identity = PersonIdent("Older client", "old@example.com")
+            git.commit().setMessage("Empty trial-version record").setAuthor(identity).setCommitter(identity).call()
+            git.push().call()
+        }
+
+        val service = JGitRepositoryService()
+        assertTrue(service.sync(local, settings(), token = null).pushed)
+        assertEquals("cats", EmoticonRepository(local).listPacks().single().name)
+        val verified = clone(remote, "v3-verified")
+        assertTrue(File(verified, "__emorepo_usage/phone.jsonl").isFile)
+        assertFalse(File(verified, "usage").exists())
+        assertFalse(service.sync(local, settings(), token = null).committed)
+    }
+
+    @Test
+    fun `sync reports a persistent directory mismatch before staging`() {
+        val remote = createRemoteWithInitialCommit { root ->
+            createEmptyPack(root, "cats")
+            File(root, "index.jsonl").writeText(RootIndexJsonlCodec.encode(listOf(PackIndexRecord("cats"))))
+        }
+        val local = clone(remote, "invalid-local")
+        createEmptyPack(local, "unlisted")
+        val stages = mutableListOf<GitSyncStage>()
+        val error = assertThrows(PackDirectoryMismatchException::class.java) {
+            JGitRepositoryService().sync(local, settings(), token = null) { stages += it.stage }
+        }
+        assertTrue(stages.isNotEmpty())
+        assertTrue(stages.all { it == GitSyncStage.PRECHECK })
+        val message = syncFailureMessage(GitSyncStage.PRECHECK, error)
+        assertTrue(message.contains("表情包列表与仓库里的文件夹对不上"))
+        assertFalse(message.contains("index.jsonl"))
     }
 
     @Test
@@ -155,6 +203,59 @@ class JGitRepositoryServiceTest {
             assertEquals("during-push", File(finalVerification, "during-push.txt").readText())
         } finally {
             worker.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `local commit stages changed files once and keeps previously staged entries`() {
+        val remote = createRemoteWithInitialCommit { root ->
+            File(root, ".gitignore").writeText("*.tmp\n")
+            createEmptyPack(root, "source")
+            createEmptyPack(root, "target")
+            File(root, "source/moved.png").writeText("move")
+            File(root, "target/deleted.png").writeText("delete")
+            File(root, "target/edited.png").writeText("before")
+            File(root, "target/unchanged.png").writeText("unchanged")
+        }
+        val local = clone(remote, "limited-stage-local")
+        assertTrue(File(local, "source/moved.png").renameTo(File(local, "target/moved.png")))
+        assertTrue(File(local, "target/deleted.png").delete())
+        File(local, "target/edited.png").writeText("after")
+        File(local, "target/added.png").writeText("added")
+        File(local, "cache.tmp").writeText("ignored")
+        File(local, "already-staged.txt").writeText("staged")
+        val service = JGitRepositoryService()
+
+        Git.open(local).use { git ->
+            git.add().addFilepattern("already-staged.txt").call()
+            val events = mutableListOf<GitSyncStageEvent>()
+            assertTrue(service.commitLocalChanges(local, settings()) { events += it }.committed)
+
+            val staging = events.filter { it.stage == GitSyncStage.STAGE }
+            assertEquals(listOf(GitSyncStageOutcome.STARTED, GitSyncStageOutcome.SUCCEEDED), staging.map { it.outcome })
+            assertEquals("5", staging.last().fields["pathCount"])
+            assertTrue(git.status().call().isClean)
+            val cache = git.repository.readDirCache()
+            val committedPaths = (0 until cache.entryCount).map { cache.getEntry(it).pathString }.toSet()
+            assertEquals(
+                setOf(
+                    ".gitignore", "source/index.jsonl", "target/index.jsonl", "target/moved.png",
+                    "target/edited.png", "target/added.png", "target/unchanged.png", "already-staged.txt",
+                ),
+                committedPaths,
+            )
+            assertEquals(
+                "after",
+                git.repository.open(cache.getEntry("target/edited.png").objectId).bytes.toString(Charsets.UTF_8),
+            )
+            assertTrue(File(local, "cache.tmp").isFile)
+
+            File(local, "staged-only.txt").writeText("another staged file")
+            git.add().addFilepattern("staged-only.txt").call()
+            events.clear()
+            assertTrue(service.commitLocalChanges(local, settings()) { events += it }.committed)
+            assertEquals(GitSyncStageOutcome.SKIPPED, events.single { it.stage == GitSyncStage.STAGE }.outcome)
+            assertTrue(git.status().call().isClean)
         }
     }
 

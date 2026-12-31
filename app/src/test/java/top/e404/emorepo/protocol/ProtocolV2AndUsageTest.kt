@@ -9,6 +9,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.e404.emorepo.config.AppSettings
@@ -32,6 +33,7 @@ import top.e404.emorepo.protocol.version.UnsupportedProtocolVersionException
 import top.e404.emorepo.protocol.version.VersionJsonCodec
 import top.e404.emorepo.repository.EmoticonRepository
 import top.e404.emorepo.repository.ImportCandidate
+import top.e404.emorepo.repository.PackDirectoryMismatchException
 import top.e404.emorepo.repository.RecentUsageRepository
 import top.e404.emorepo.repository.UsageHistoryRepository
 
@@ -167,6 +169,102 @@ class ProtocolV2AndUsageTest {
             assertEquals(listOf("cats"), repo.listPacks().map { it.name })
             assertTrue(repo.upgradeProtocolIfNeeded())
             assertEquals(history, UsageHistoryRepository(root, "phone").readCurrentDevice())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `v3 repository reads and imports with empty legacy usage remnants`() {
+        for (deviceFile in listOf(null, "phone.jsonl")) {
+            val root = Files.createTempDirectory("emorepo-v3-empty-usage").toFile()
+            try {
+                val repo = EmoticonRepository(root)
+                repo.createPack("cats")
+                repo.upgradeProtocolIfNeeded()
+                val first = repo.import("cats", listOf(ImportCandidate("first.png", minimalPng(1))))
+                val legacy = File(root, "usage").apply { mkdir() }
+                deviceFile?.let { File(legacy, it).writeText("") }
+
+                assertEquals(first.items.single().record, repo.getPack("cats").records.single())
+                val second = repo.import("cats", listOf(ImportCandidate("second.png", minimalPng(2))))
+                assertEquals(1, second.succeeded)
+                assertTrue(repo.upgradeProtocolIfNeeded())
+                assertFalse(legacy.exists())
+                assertFalse(repo.upgradeProtocolIfNeeded())
+                assertEquals(2, repo.getPack("cats").records.size)
+            } finally {
+                root.deleteRecursively()
+            }
+        }
+    }
+
+    @Test
+    fun `ambiguous v3 usage directory fails import before writing and stays intact`() {
+        val root = Files.createTempDirectory("emorepo-v3-ambiguous-usage").toFile()
+        try {
+            val repo = EmoticonRepository(root)
+            repo.createPack("cats")
+            repo.upgradeProtocolIfNeeded()
+            val legacy = File(root, "usage").apply { mkdir() }
+            File(legacy, "index.jsonl").writeText("")
+
+            assertThrows(PackDirectoryMismatchException::class.java) { repo.checkImportTargetBeforeWrite("cats") }
+            assertThrows(PackDirectoryMismatchException::class.java) {
+                repo.import("cats", listOf(ImportCandidate("cat.png", minimalPng(1))))
+            }
+            assertEquals(listOf("index.jsonl"), File(root, "cats").list()?.toList())
+            assertTrue(File(legacy, "index.jsonl").isFile)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `v3 migration leaves linked legacy usage paths untouched`() {
+        val workspace = Files.createTempDirectory("emorepo-linked-usage").toFile()
+        val root = File(workspace, "repo")
+        val outside = File(workspace, "outside").apply { mkdir() }
+        val outsideRecord = File(outside, "phone.jsonl").apply { writeText("") }
+        val legacy = File(root, "usage")
+        val linkedRecord = File(legacy, "phone.jsonl")
+        try {
+            val repo = EmoticonRepository(root)
+            repo.createPack("cats")
+            repo.upgradeProtocolIfNeeded()
+            Files.createSymbolicLink(legacy.toPath(), outside.toPath())
+
+            assertThrows(PackDirectoryMismatchException::class.java) { repo.upgradeProtocolIfNeeded() }
+            assertTrue(Files.isSymbolicLink(legacy.toPath()))
+            assertTrue(outsideRecord.isFile)
+            Files.delete(legacy.toPath())
+
+            assertTrue(legacy.mkdir())
+            Files.createSymbolicLink(linkedRecord.toPath(), outsideRecord.toPath())
+
+            assertThrows(PackDirectoryMismatchException::class.java) { repo.upgradeProtocolIfNeeded() }
+            assertTrue(Files.isSymbolicLink(linkedRecord.toPath()))
+            assertTrue(outsideRecord.isFile)
+        } finally {
+            if (Files.isSymbolicLink(legacy.toPath())) Files.delete(legacy.toPath())
+            if (Files.isSymbolicLink(linkedRecord.toPath())) Files.delete(linkedRecord.toPath())
+            workspace.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `import detects another unreadable pack before saving a picture`() {
+        val root = Files.createTempDirectory("emorepo-import-precheck").toFile()
+        try {
+            val repo = EmoticonRepository(root)
+            repo.createPack("cats")
+            repo.createPack("dogs")
+            File(root, "dogs/index.jsonl").writeText("{\"name\":\"bad.png\"}\n")
+
+            assertThrows(ProtocolException::class.java) {
+                repo.import("cats", listOf(ImportCandidate("cat.png", minimalPng(1))))
+            }
+            assertEquals(listOf("index.jsonl"), File(root, "cats").list()?.toList())
         } finally {
             root.deleteRecursively()
         }

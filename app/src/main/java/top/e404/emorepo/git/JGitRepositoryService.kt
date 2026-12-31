@@ -128,6 +128,7 @@ class JGitRepositoryService(
                             "仓库处于未完成状态: ${repository.repositoryState.description}"
                         }
                         recoverStaleIndexLock(repository, observer)
+                        contentRepository.validateRootIndex()
                     }
                     commitLocalChangesInternal(git, settings, observer)
                 }
@@ -375,8 +376,8 @@ class JGitRepositoryService(
         settings: AppSettings,
         observer: GitSyncObserver,
     ): Boolean {
-        val dirty = traced(observer, GitSyncStage.STATUS) { !git.status().call().isClean }
-        if (!dirty) {
+        val status = traced(observer, GitSyncStage.STATUS) { git.status().call() }
+        if (status.isClean) {
             observer.onEvent(GitSyncStageEvent(GitSyncStage.STAGE, GitSyncStageOutcome.SKIPPED))
             observer.onEvent(GitSyncStageEvent(GitSyncStage.COMMIT, GitSyncStageOutcome.SKIPPED))
             return false
@@ -384,9 +385,14 @@ class JGitRepositoryService(
         require(settings.authorName.isNotBlank() && settings.authorEmail.isNotBlank()) {
             "缺少 Git 作者名或邮箱，无法提交"
         }
-        traced(observer, GitSyncStage.STAGE) {
-            git.add().addFilepattern(".").call()
-            git.add().addFilepattern(".").setUpdate(true).call()
+        val paths = status.untracked + status.modified + status.missing + status.conflicting
+        if (paths.isEmpty()) {
+            observer.onEvent(GitSyncStageEvent(GitSyncStage.STAGE, GitSyncStageOutcome.SKIPPED))
+        } else {
+            // 已暂存的内容继续参与提交。setAll 在一次暂存内处理这批路径的新增、更新和删除。
+            traced(observer, GitSyncStage.STAGE, fields = mapOf("pathCount" to paths.size.toString())) {
+                git.add().addFilepatterns(paths).setAll(true).call()
+            }
         }
         val hasStagedChanges = if (git.repository.resolve(Constants.HEAD) == null) {
             git.status().call().added.isNotEmpty()

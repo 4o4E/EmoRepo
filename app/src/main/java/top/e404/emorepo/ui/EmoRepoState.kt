@@ -50,6 +50,7 @@ import top.e404.emorepo.diagnostics.extractTelemetryRemoteHost
 import top.e404.emorepo.git.GitRepositoryService
 import top.e404.emorepo.git.GitSyncExecutor
 import top.e404.emorepo.git.GitSyncScheduler
+import top.e404.emorepo.git.importCommitWarning
 import top.e404.emorepo.git.GitMaintenanceScheduler
 import top.e404.emorepo.git.RepositoryStorageStats
 import top.e404.emorepo.git.JGitRepositoryService
@@ -58,6 +59,8 @@ import top.e404.emorepo.overlay.EmoRepoAccessibilityService
 import top.e404.emorepo.repository.EmoticonPack
 import top.e404.emorepo.repository.EmoticonRepository
 import top.e404.emorepo.repository.ImportCandidate
+import top.e404.emorepo.repository.ImportFeedback
+import top.e404.emorepo.repository.ImportInputException
 import top.e404.emorepo.repository.ImportLimits
 import top.e404.emorepo.repository.ManagementBatchResult
 import top.e404.emorepo.repository.ManagementItemResult
@@ -65,6 +68,7 @@ import top.e404.emorepo.repository.ManagementStatus
 import top.e404.emorepo.repository.RecentUsageRepository
 import top.e404.emorepo.repository.RepositoryLocks
 import top.e404.emorepo.repository.UsageHistoryRepository
+import top.e404.emorepo.repository.importFailureReason
 import top.e404.emorepo.repository.readImportBytes
 import top.e404.emorepo.security.KeystoreTokenStore
 import top.e404.emorepo.update.AppUpdatePhase
@@ -912,6 +916,18 @@ class EmoRepoState(
         operation: EmoticonRepository.() -> String,
         onSuccess: () -> Unit = {},
         onComplete: () -> Unit = {},
+    ) = manageOperation(operationName, onSuccess = onSuccess, onComplete = onComplete) {
+        RepositoryChange(operation())
+    }
+
+    private data class RepositoryChange(val summary: String = "", val imported: ManagementBatchResult? = null)
+
+    private fun manageOperation(
+        operationName: String,
+        importPackName: String? = null,
+        onSuccess: () -> Unit = {},
+        onComplete: () -> Unit = {},
+        operation: EmoticonRepository.() -> RepositoryChange,
     ) {
         scope.launch {
             busy = true
@@ -919,12 +935,17 @@ class EmoRepoState(
             DiagnosticLogger.info("repository", "operation_started", fields = mapOf("operation" to operationName))
             val result = withContext(Dispatchers.IO) {
                 runCatching {
+                    importPackName?.let(repository::checkImportTargetBeforeWrite)
                     RepositoryLocks.forMutation(repositoryDirectory).withLock {
-                        val summary = repository.operation()
-                        // 统一路径：写入完成后立刻在写入锁内完成本地 commit，再登记 10 秒尾沿防抖推送；
-                        // 若提交失败，文件已落盘，交由 Android 系统通知与后台重试，不再误弹底部失败条。
-                        commitLocalOrScheduleFallback(operationName)
-                        summary
+                        val change = repository.operation()
+                        val imported = change.imported
+                        val commitError = if (imported == null || imported.succeeded > 0) {
+                            commitLocalOrScheduleFallback(operationName)
+                        } else {
+                            null
+                        }
+                        imported?.let { ImportFeedback.from(it, commitError?.let(::importCommitWarning)).message() }
+                            ?: change.summary
                     }
                 }
             }
@@ -942,6 +963,7 @@ class EmoRepoState(
                     it
                 },
                 onFailure = { error ->
+                    if (error is CancellationException) throw error
                     DiagnosticLogger.error(
                         component = "repository",
                         event = "operation_failed",
@@ -952,12 +974,17 @@ class EmoRepoState(
                         ),
                         error = error,
                     )
-                    error.message ?: "操作失败"
+                    if (importPackName != null) "未添加表情。${importFailureReason(error)}" else error.message ?: "操作失败"
                 },
             )
-            val loaded = withContext(Dispatchers.IO) { runCatching { repository.listPacks() } }
-            loaded.onSuccess { packs = it }
-                .onFailure { message = it.message ?: "刷新失败" }
+            if (importPackName == null || result.isSuccess) {
+                val loaded = withContext(Dispatchers.IO) { runCatching { repository.listPacks() } }
+                loaded.onSuccess { packs = it }.onFailure { error ->
+                    if (error is CancellationException) throw error
+                    if (importPackName == null) message = error.message ?: "刷新失败"
+                    else DiagnosticLogger.error(component = "repository", event = "refresh_after_import_failed", error = error)
+                }
+            }
             busy = false
             if (result.isSuccess) onSuccess()
             onComplete()
@@ -968,7 +995,7 @@ class EmoRepoState(
      * 本地仓库变更已落盘后立刻 commit；提交异常时已由 GitSyncExecutor 发出 Android 系统通知，
      * 此处仅记日志并兜底登记后台防抖重试，不把提交失败覆盖成操作本身的失败或底部提示条。
      */
-    private fun commitLocalOrScheduleFallback(operationName: String) {
+    private fun commitLocalOrScheduleFallback(operationName: String): Throwable? =
         runCatching {
             GitSyncScheduler.commitAndSchedulePush(context)
         }.onFailure { error ->
@@ -981,8 +1008,7 @@ class EmoRepoState(
                 error = error,
             )
             GitSyncScheduler.requestAfterModification(context)
-        }
-    }
+        }.exceptionOrNull()
 
     fun deleteEmoticons(packName: String, md5Values: List<String>, onComplete: () -> Unit = {}) {
         manage(
@@ -1087,32 +1113,37 @@ class EmoRepoState(
 
     fun importUris(packName: String, uris: List<Uri>, onComplete: () -> Unit = {}) {
         if (uris.isEmpty()) return
-        manage(
+        manageOperation(
             operationName = "import_emoticons",
+            importPackName = packName,
             operation = {
-                require(uris.size <= ImportLimits.MAXIMUM_ITEMS) {
-                    "单次最多导入 ${ImportLimits.MAXIMUM_ITEMS} 张图片"
+                if (uris.size > ImportLimits.MAXIMUM_ITEMS) {
+                    throw ImportInputException("单次最多导入 ${ImportLimits.MAXIMUM_ITEMS} 张图片")
                 }
                 var remainingBytes = ImportLimits.MAXIMUM_BATCH_BYTES
                 val items = uris.map { uri ->
-                    val displayName = context.displayName(uri)
                     runCatching {
+                        val displayName = context.displayName(uri)
                         val imported = context.contentResolver.openInputStream(uri).use { input ->
-                            requireNotNull(input) { "无法读取 $displayName" }
+                            if (input == null) throw ImportInputException("无法读取所选图片，请重新选择")
                             input.readImportBytes(remainingBytes)
                         }
                         remainingBytes -= imported.size
                         import(packName, listOf(ImportCandidate(displayName, imported.bytes))).items.single()
                     }.getOrElse { error ->
+                        if (error is CancellationException) throw error
                         ManagementItemResult(
-                            source = displayName,
+                            source = uri.lastPathSegment ?: "image",
                             status = ManagementStatus.FAILED,
                             message = error.message,
+                            importError = error,
                         )
                     }
                 }
-                val result = ManagementBatchResult(items)
-                "导入 ${result.succeeded}，重复 ${result.duplicated}，失败 ${result.failed}"
+                for (error in items.mapNotNull { it.importError }.distinct()) {
+                    DiagnosticLogger.error(component = "repository", event = "import_item_failed", error = error)
+                }
+                RepositoryChange(imported = ManagementBatchResult(items))
             },
             onComplete = onComplete,
         )

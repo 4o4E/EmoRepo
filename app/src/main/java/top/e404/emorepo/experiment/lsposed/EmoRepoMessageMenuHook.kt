@@ -31,6 +31,10 @@ import net.bytebuddy.matcher.ElementMatchers.named
 import net.bytebuddy.matcher.ElementMatchers.returns
 import net.bytebuddy.matcher.ElementMatchers.takesArguments
 import top.e404.emorepo.ipc.EmoRepoIpcContract
+import top.e404.emorepo.repository.ImportFeedback
+import top.e404.emorepo.repository.ImportInputException
+import top.e404.emorepo.repository.ImportLimits
+import top.e404.emorepo.repository.importFailureReason
 import top.e404.emorepo.diagnostics.DiagnosticSanitizer
 
 /**
@@ -325,13 +329,13 @@ internal object EmoRepoMessageMenuHook {
         taskQueues.preparation.execute {
             runCatching {
                 val pictures = extractPictureElements(message)
-                check(pictures.isNotEmpty()) { "消息中没有可导入的图片" }
+                if (pictures.isEmpty()) throw ImportInputException("消息中没有可导入的图片")
                 listPacks(context) to pictures
             }.onSuccess { (packs, pictures) ->
                 mainHandler.post { showPackChooser(context, packs, pictures) }
             }.onFailure { error ->
                 log("准备 EmoRepo 导入失败", error)
-                showToast(context, error.message ?: "准备导入失败")
+                showPreparationFailure(context, error)
             }
         }
     }
@@ -345,7 +349,7 @@ internal object EmoRepoMessageMenuHook {
                 mainHandler.post { showPackChooser(context, packs, pictures) }
             }.onFailure { error ->
                 log("准备 QQ 大图预览导入失败", error)
-                showToast(context, error.message ?: "准备导入失败")
+                showPreparationFailure(context, error)
             }
         }
     }
@@ -365,7 +369,7 @@ internal object EmoRepoMessageMenuHook {
                 }
             }.onFailure { error ->
                 log("准备 QQ 大图文件导入失败", error)
-                showToast(context, error.message ?: "准备导入失败")
+                showPreparationFailure(context, error)
             }
         }
     }
@@ -414,7 +418,13 @@ internal object EmoRepoMessageMenuHook {
 
     private fun listPacks(context: Context): List<PanelPack> {
         return importTargetPacks(QqPanelRepository.listPacks(context))
-            .also { packs -> check(packs.isNotEmpty()) { "EmoRepo 没有可导入的表情包" } }
+            .also { packs ->
+                if (packs.isEmpty()) throw ImportInputException("请先在 EmoRepo 创建表情包")
+            }
+    }
+
+    private fun showPreparationFailure(context: Context, error: Throwable) {
+        showToast(context, "未添加表情。${importFailureReason(error)}", longer = true)
     }
 
     private fun showPackChooser(context: Context, packs: List<PanelPack>, pictures: List<PictureRef>) {
@@ -431,32 +441,35 @@ internal object EmoRepoMessageMenuHook {
 
     private fun importPictures(context: Context, packId: String, pictures: List<PictureRef>) {
         taskQueues.imports.execute {
-            runCatching {
-                val sources = pictures.mapIndexed { index, picture ->
+            val sources = runCatching {
+                pictures.mapIndexed { index, picture ->
                     val source = resolvePictureFile(context, picture)
                     val md5 = invokeString(picture.picture, "getMd5HexStr")?.lowercase()
                     val sourceName = md5?.let { "$it.bin" } ?: source.name.ifBlank { "qq-image-$index" }
                     sourceName to source
                 }
-                performImport(context, packId, sources)
-            }.onSuccess { feedback ->
-                showImportFeedback(context, feedback)
-            }.onFailure { error ->
-                log("导入 EmoRepo 失败", error)
-                showToast(context, error.message ?: "添加失败")
+            }.getOrElse { error ->
+                log("读取 QQ 导入原图失败", error)
+                showToast(context, "未添加表情。无法读取 QQ 原图，请打开原图后重试", longer = true)
+                return@execute
             }
+            importAndShowFeedback(context, packId, sources)
         }
     }
 
     private fun importResolvedPictures(context: Context, packId: String, sources: List<Pair<String, File>>) {
         taskQueues.imports.execute {
-            runCatching { performImport(context, packId, sources) }
-                .onSuccess { feedback -> showImportFeedback(context, feedback) }
-                .onFailure { error ->
-                    log("导入 EmoRepo 失败", error)
-                    showToast(context, error.message ?: "添加失败")
-                }
+            importAndShowFeedback(context, packId, sources)
         }
+    }
+
+    private fun importAndShowFeedback(context: Context, packId: String, sources: List<Pair<String, File>>) {
+        runCatching { performImport(context, packId, sources) }
+            .onSuccess { feedback -> showImportFeedback(context, feedback) }
+            .onFailure { error ->
+                log("未能取得 EmoRepo 导入结果", error)
+                showToast(context, "无法确认导入结果，请在 EmoRepo 查看所选表情包", longer = true)
+            }
     }
 
     private fun performImport(
@@ -464,10 +477,19 @@ internal object EmoRepoMessageMenuHook {
         packId: String,
         sources: List<Pair<String, File>>,
     ): ImportFeedback {
-        val descriptors = sources.map { (_, source) ->
-            ParcelFileDescriptor.open(source, ParcelFileDescriptor.MODE_READ_ONLY)
+        if (sources.size > ImportLimits.MAXIMUM_ITEMS) {
+            return ImportFeedback(0, 0, sources.size, "单次最多导入 ${ImportLimits.MAXIMUM_ITEMS} 张图片")
         }
+        val descriptors = ArrayList<ParcelFileDescriptor>(sources.size)
         try {
+            for ((_, source) in sources) {
+                val descriptor = runCatching { ParcelFileDescriptor.open(source, ParcelFileDescriptor.MODE_READ_ONLY) }
+                    .getOrElse { error ->
+                        log("无法打开 QQ 导入原图", error)
+                        return ImportFeedback(0, 0, sources.size, "无法读取 QQ 原图，请重新打开原图")
+                    }
+                descriptors += descriptor
+            }
             val result = context.contentResolver.call(
                 EmoRepoIpcContract.BASE_URI,
                 EmoRepoIpcContract.METHOD_IMPORT_ITEMS,
@@ -480,7 +502,7 @@ internal object EmoRepoMessageMenuHook {
                     )
                     putParcelableArrayList(
                         EmoRepoIpcContract.EXTRA_SOURCE_DESCRIPTORS,
-                        ArrayList(descriptors),
+                        descriptors,
                     )
                 },
             )
@@ -489,6 +511,8 @@ internal object EmoRepoMessageMenuHook {
                 succeeded = result.getInt(EmoRepoIpcContract.RESULT_SUCCESS_COUNT),
                 duplicates = result.getInt(EmoRepoIpcContract.RESULT_DUPLICATE_COUNT),
                 failed = result.getInt(EmoRepoIpcContract.RESULT_FAILED_COUNT),
+                failureReason = result.getString(EmoRepoIpcContract.RESULT_MESSAGE),
+                localCommitWarning = result.getString(EmoRepoIpcContract.RESULT_LOCAL_COMMIT_WARNING),
             )
         } finally {
             descriptors.forEach { descriptor -> runCatching { descriptor.close() } }
@@ -496,9 +520,9 @@ internal object EmoRepoMessageMenuHook {
     }
 
     private fun showImportFeedback(context: Context, feedback: ImportFeedback) {
-        val text = "导入完成：新增 ${feedback.succeeded}，重复 ${feedback.duplicates}，失败 ${feedback.failed}"
+        val text = feedback.message()
         log("EmoRepo 批量导入结果：$text")
-        showToast(context, text)
+        showToast(context, text, longer = feedback.failed > 0 || feedback.localCommitWarning != null)
     }
 
     private fun extractPictureElements(message: Any): List<PictureRef> {
@@ -675,8 +699,9 @@ internal object EmoRepoMessageMenuHook {
             ?.invoke(target) as? String
     }.getOrNull()
 
-    private fun showToast(context: Context, text: String) {
-        mainHandler.post { Toast.makeText(context, text, Toast.LENGTH_SHORT).show() }
+    private fun showToast(context: Context, text: String, longer: Boolean = false) {
+        val duration = if (longer) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
+        mainHandler.post { Toast.makeText(context, text, duration).show() }
     }
 
     private fun summarizeMessage(message: Any): String {
@@ -705,12 +730,6 @@ internal object EmoRepoMessageMenuHook {
                         field.type.name == "com.tencent.qqnt.kernel.nativeinterface.MsgRecord"
                 },
         ) { "消息缺少 MsgRecord" }.apply { isAccessible = true }
-
-    private data class ImportFeedback(
-        val succeeded: Int,
-        val duplicates: Int,
-        val failed: Int,
-    )
 
     private data class PictureRef(
         val message: Any?,

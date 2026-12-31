@@ -25,6 +25,7 @@ data class ManagementItemResult(
     val record: EmoticonRecord? = null,
     val deduplicated: Boolean = false,
     val message: String? = null,
+    internal val importError: Throwable? = null,
 )
 
 data class ManagementBatchResult(

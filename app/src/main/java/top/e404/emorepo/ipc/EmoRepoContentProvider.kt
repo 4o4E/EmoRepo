@@ -22,11 +22,13 @@ import top.e404.emorepo.diagnostics.TelemetryCategories
 import top.e404.emorepo.diagnostics.TelemetryOutcomes
 import top.e404.emorepo.diagnostics.TelemetryReporter
 import top.e404.emorepo.git.GitSyncScheduler
+import top.e404.emorepo.git.importCommitWarning
 import top.e404.emorepo.protocol.usage.FrecencyScorer
 import top.e404.emorepo.protocol.usage.UsageKey
 import top.e404.emorepo.repository.EmoticonRepository
 import top.e404.emorepo.repository.EmoticonPack
 import top.e404.emorepo.repository.ImportCandidate
+import top.e404.emorepo.repository.ImportFeedback
 import top.e404.emorepo.repository.ImportLimits
 import top.e404.emorepo.repository.ManagementBatchResult
 import top.e404.emorepo.repository.ManagementItemResult
@@ -34,6 +36,7 @@ import top.e404.emorepo.repository.ManagementStatus
 import top.e404.emorepo.repository.RecentUsageRepository
 import top.e404.emorepo.repository.UsageHistoryRepository
 import top.e404.emorepo.protocol.version.VersionJsonCodec
+import top.e404.emorepo.repository.importFailureReason
 import top.e404.emorepo.repository.readImportBytes
 
 class EmoRepoContentProvider : ContentProvider() {
@@ -304,20 +307,20 @@ class EmoRepoContentProvider : ContentProvider() {
         val descriptor = requireNotNull(
             values.getParcelable(EmoRepoIpcContract.EXTRA_SOURCE_DESCRIPTOR) as? ParcelFileDescriptor,
         ) { "import_item 缺少原图文件描述符" }
-        val result = importCandidates(
-            packId,
-            listOf(
-                ImportCandidate(
-                    sourceName,
-                    ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
-                        input.readImportBytes(ImportLimits.MAXIMUM_BATCH_BYTES).bytes
-                    },
-                ),
-            ),
-        ).items.single()
+        val result = runCatching {
+            val image = ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
+                repository.checkImportTargetBeforeWrite(packId)
+                input.readImportBytes(ImportLimits.MAXIMUM_BATCH_BYTES)
+            }
+            repository.import(packId, listOf(ImportCandidate(sourceName, image.bytes))).items.single()
+        }.getOrElse { error ->
+            ManagementItemResult(sourceName, ManagementStatus.FAILED, message = error.message, importError = error)
+        }
+        val warning = handleImportResult(ManagementBatchResult(listOf(result)))
         return Bundle().apply {
             putString(EmoRepoIpcContract.RESULT_STATUS, result.status.name)
-            putString(EmoRepoIpcContract.RESULT_MESSAGE, result.message)
+            putString(EmoRepoIpcContract.RESULT_MESSAGE, result.importError?.let(::importFailureReason))
+            putString(EmoRepoIpcContract.RESULT_LOCAL_COMMIT_WARNING, warning)
             putString(EmoRepoIpcContract.RESULT_ITEM_ID, result.record?.md5)
             putString(EmoRepoIpcContract.RESULT_FILE_NAME, result.record?.name)
         }
@@ -340,11 +343,12 @@ class EmoRepoContentProvider : ContentProvider() {
             "单次最多导入 ${ImportLimits.MAXIMUM_ITEMS} 张图片"
         }
         var remainingBytes = ImportLimits.MAXIMUM_BATCH_BYTES
-        val itemResults = ArrayList<ManagementItemResult>(names.size)
-        try {
-            names.indices.forEach { index ->
+        val items = try {
+            val preflightError = runCatching { repository.checkImportTargetBeforeWrite(packId) }.exceptionOrNull()
+            names.indices.map { index ->
                 val sourceName = names[index].takeIf(String::isNotBlank) ?: "qq-image-$index"
-                val item = runCatching {
+                runCatching {
+                    if (preflightError != null) throw preflightError
                     val imported = ParcelFileDescriptor.AutoCloseInputStream(descriptors[index]).use { input ->
                         input.readImportBytes(remainingBytes)
                     }
@@ -355,38 +359,28 @@ class EmoRepoContentProvider : ContentProvider() {
                         source = sourceName,
                         status = ManagementStatus.FAILED,
                         message = error.message,
+                        importError = error,
                     )
                 }
-                itemResults += item
             }
         } finally {
             descriptors.forEach { descriptor -> runCatching { descriptor.close() } }
         }
-        val result = ManagementBatchResult(itemResults).also(::handleImportResult)
+        val result = ManagementBatchResult(items)
+        val feedback = ImportFeedback.from(result, handleImportResult(result))
         return Bundle().apply {
-            putInt(
-                EmoRepoIpcContract.RESULT_SUCCESS_COUNT,
-                result.items.count { it.status == ManagementStatus.SUCCESS },
-            )
-            putInt(
-                EmoRepoIpcContract.RESULT_DUPLICATE_COUNT,
-                result.items.count { it.status == ManagementStatus.DUPLICATE },
-            )
-            putInt(
-                EmoRepoIpcContract.RESULT_FAILED_COUNT,
-                result.items.count { it.status == ManagementStatus.FAILED },
-            )
+            putInt(EmoRepoIpcContract.RESULT_SUCCESS_COUNT, feedback.succeeded)
+            putInt(EmoRepoIpcContract.RESULT_DUPLICATE_COUNT, feedback.duplicates)
+            putInt(EmoRepoIpcContract.RESULT_FAILED_COUNT, feedback.failed)
+            putString(EmoRepoIpcContract.RESULT_MESSAGE, feedback.failureReason)
+            putString(EmoRepoIpcContract.RESULT_LOCAL_COMMIT_WARNING, feedback.localCommitWarning)
         }
     }
 
-    private fun importCandidates(packId: String, candidates: List<ImportCandidate>) =
-        repository.import(packId, candidates).also(::handleImportResult)
-
-    private fun handleImportResult(result: ManagementBatchResult) {
+    private fun handleImportResult(result: ManagementBatchResult): String? {
         val appContext = requireNotNull(context).applicationContext
-        val settings = SettingsStore(appContext).load()
-        val repositoryChanged = result.items.any { it.status == ManagementStatus.SUCCESS }
-        if (repositoryChanged) {
+        val repositoryChanged = result.succeeded > 0
+        val warning = if (repositoryChanged) {
             appContext.contentResolver.notifyChange(EmoRepoIpcContract.REVISION_URI, null)
             runCatching {
                 GitSyncScheduler.commitAndSchedulePush(appContext)
@@ -398,11 +392,16 @@ class EmoRepoContentProvider : ContentProvider() {
                     error = error,
                 )
                 GitSyncScheduler.requestAfterModification(appContext)
-            }
+            }.exceptionOrNull()?.let(::importCommitWarning)
+        } else {
+            null
         }
-        val successCount = result.items.count { it.status == ManagementStatus.SUCCESS }
-        val duplicateCount = result.items.count { it.status == ManagementStatus.DUPLICATE }
-        val failureCount = result.items.count { it.status == ManagementStatus.FAILED }
+        for (error in result.items.mapNotNull { it.importError }.distinct()) {
+            DiagnosticLogger.error(component = "provider", event = "import_item_failed", error = error)
+        }
+        val successCount = result.succeeded
+        val duplicateCount = result.duplicated
+        val failureCount = result.failed
         DiagnosticLogger.info(
             component = "provider",
             event = "import_finished",
@@ -431,6 +430,7 @@ class EmoRepoContentProvider : ContentProvider() {
             errorCode = if (failureCount > 0) "QQ_IMPORT_PARTIAL_OR_FAILED" else null,
             errorMessage = result.items.firstOrNull { it.status == ManagementStatus.FAILED }?.message,
         )
+        return warning
     }
 
     override fun getType(uri: Uri): String? = when (URI_MATCHER.match(uri)) {

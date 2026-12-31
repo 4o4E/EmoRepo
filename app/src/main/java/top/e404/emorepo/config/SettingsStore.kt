@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.core.content.edit
 import java.util.UUID
 import top.e404.emorepo.repository.RecentUsageRepository
+import top.e404.emorepo.repository.storedRepositoryErrorMessage
 
 enum class SyncPhase {
     IDLE,
@@ -166,7 +167,7 @@ class SettingsStore(context: Context) {
             SyncPhase.valueOf(preferences.getString(KEY_SYNC_PHASE, SyncPhase.IDLE.name).orEmpty())
         }.getOrDefault(SyncPhase.IDLE),
         lastSuccessTime = preferences.getLong(KEY_LAST_SUCCESS_TIME, 0L).takeIf { it > 0L },
-        lastError = preferences.getString(KEY_LAST_ERROR, null),
+        lastError = preferences.getString(KEY_LAST_ERROR, null)?.let(::storedRepositoryErrorMessage),
     )
 
     fun saveSyncStatus(status: SyncStatus) {

@@ -2,7 +2,6 @@ package top.e404.emorepo.repository
 
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
-import top.e404.emorepo.protocol.ProtocolException
 
 object ImportLimits {
     const val MAXIMUM_ITEMS = 50
@@ -33,7 +32,7 @@ fun InputStream.readImportBytes(maximumRemainingBatchBytes: Long): BoundedImport
             } else {
                 "单张原图超过 64 MiB"
             }
-            throw ProtocolException(boundary)
+            throw ImportInputException(boundary)
         }
         output.write(buffer, 0, read)
     }

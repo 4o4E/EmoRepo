@@ -1,7 +1,6 @@
 package top.e404.emorepo.repository
 
 import java.security.MessageDigest
-import top.e404.emorepo.protocol.ProtocolException
 
 internal data class ImageContent(
     val bytes: ByteArray,
@@ -17,7 +16,7 @@ internal object ImageContentInspector {
             bytes.startsWith(0xff, 0xd8, 0xff) -> "jpg"
             bytes.startsWith(0x52, 0x49, 0x46, 0x46) &&
                 bytes.hasAsciiAt(8, "WEBP") -> "webp"
-            else -> throw ProtocolException("unsupported image content")
+            else -> throw ImportInputException("图片格式不受支持")
         }
         val digest = MessageDigest.getInstance("MD5").digest(bytes)
         val md5 = digest.joinToString(separator = "") { byte -> "%02x".format(byte.toInt() and 0xff) }

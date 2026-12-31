@@ -68,7 +68,7 @@ class EmoticonRepository(
         return true
     }
 
-    internal fun <T> withGitMutation(operation: () -> T): T = withContentLock(operation)
+    internal fun <T> withGitMutation(operation: () -> T): T = withContentLock(operation = operation)
 
     private fun readPacksDirect(): List<EmoticonPack> {
         ensureProtocolSupportedForRead()
@@ -309,11 +309,35 @@ class EmoticonRepository(
         }
     }
 
-    fun import(packName: String, candidates: List<ImportCandidate>): ManagementBatchResult = withContentLock {
-        val directory = requirePackDirectory(packName)
-        ManagementBatchResult(
-            candidates.asReversed().map { candidate -> importOne(directory, candidate) }.asReversed(),
-        )
+    fun import(packName: String, candidates: List<ImportCandidate>): ManagementBatchResult =
+        withContentLock(requireReadablePacks = true) {
+            val directory = validateImportTarget(packName)
+            ManagementBatchResult(
+                candidates.asReversed().map { candidate -> importOne(directory, candidate) }.asReversed(),
+            )
+        }
+
+    /** 只对稳定工作树上的明确错误提前结束，写入时仍以锁内校验为准。 */
+    internal fun checkImportTargetBeforeWrite(packName: String) {
+        val before = RepositoryLocks.mutationVersion(root)
+        if (before and 1L != 0L) return
+        val error = runCatching { validateImportTarget(packName) }.exceptionOrNull()
+        if ((error is PackDirectoryMismatchException || error is ImportPackUnavailableException) &&
+            !hasPendingRecovery() && before == RepositoryLocks.mutationVersion(root)
+        ) {
+            throw error
+        }
+    }
+
+    internal fun validateRootIndex() {
+        readPackIndex(packDirectories())
+    }
+
+    private fun validateImportTarget(packName: String): File {
+        val directory = resolvePackDirectory(packName)
+        validateRootIndex()
+        if (!directory.isDirectory) throw ImportPackUnavailableException(packName)
+        return directory
     }
 
     fun delete(packName: String, md5Values: List<String>): ManagementBatchResult = withContentLock {
@@ -379,8 +403,9 @@ class EmoticonRepository(
     }
 
     /** 构造阶段保持无锁，首次实际仓库操作再在调用线程中完成中断恢复。 */
-    private inline fun <T> withContentLock(operation: () -> T): T = lock.withLock {
-        runCatching(::readPacksDirect).getOrNull()?.let(::rememberPacks)
+    private inline fun <T> withContentLock(requireReadablePacks: Boolean = false, operation: () -> T): T = lock.withLock {
+        val snapshot = runCatching(::readPacksDirect)
+        snapshot.getOrNull()?.let(::rememberPacks)
         RepositoryLocks.beginMutation(root)
         try {
             if (!recoveryCompleted) {
@@ -388,6 +413,8 @@ class EmoticonRepository(
                 recoveryCompleted = true
             }
             prepareIndexesForMutation()
+            // 导入成功后须能重新读取全仓。旧索引或中断的事务可由上面的恢复步骤修好。
+            if (requireReadablePacks && snapshot.isFailure) rememberPacks(readPacksDirect())
             operation().also {
                 rememberPacks(readPacksDirect())
             }
@@ -485,7 +512,9 @@ class EmoticonRepository(
             ManagementItemResult(candidate.sourceName, ManagementStatus.SUCCESS, record)
         }
     } catch (error: Exception) {
-        ManagementItemResult(candidate.sourceName, ManagementStatus.FAILED, message = error.message)
+        ManagementItemResult(
+            candidate.sourceName, ManagementStatus.FAILED, message = error.message, importError = error,
+        )
     }
 
     private fun deleteOne(directory: File, md5: String): ManagementItemResult = try {
@@ -593,9 +622,7 @@ class EmoticonRepository(
         if (recordNames != directoryNames) {
             val missing = (directoryNames - recordNames).sorted()
             val extra = (recordNames - directoryNames).sorted()
-            throw ProtocolException(
-                "root index.jsonl does not match pack directories; missing=$missing, extra=$extra",
-            )
+            throw PackDirectoryMismatchException(missing, extra)
         }
         return records
     }

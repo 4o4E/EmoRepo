@@ -26,23 +26,34 @@ internal class RepositoryProtocolLayout(private val root: File) {
     private val legacyUsage = File(root, ProtocolNames.LEGACY_USAGE_DIRECTORY_NAME)
 
     private fun oldUsage(): File? {
-        if (!legacyUsage.isDirectory) return null
+        if (!legacyUsage.isDirectory || legacyUsage.canonicalFile != legacyUsage) return null
 
         // v2 离线发送可能先写统计、后写版本文件。已登记的同名表情包始终优先保留。
         val index = File(root, ProtocolNames.ROOT_INDEX_FILE_NAME)
-        val indexedPack = index.isFile && runCatching {
-            RootIndexJsonlCodec.decode(AtomicFileStore.readSnapshotText(index)).any { it.name == legacyUsage.name }
-        }.getOrDefault(true)
-        if (indexedPack) return null
+        val indexedPacks = if (index.isFile || AtomicFileStore.hasRecoveryArtifacts(index)) {
+            runCatching { RootIndexJsonlCodec.decode(AtomicFileStore.readSnapshotText(index)) }
+                .getOrElse { return null }
+        } else {
+            null
+        }
+        if (indexedPacks?.any { it.name == legacyUsage.name } == true) return null
+        val files = legacyUsage.listFiles() ?: return null
+        // 旧统计目录里的文件由 App 直接创建。链接的归属不能由统计格式判定。
+        if (files.any { it.canonicalFile != it }) return null
         if (hasLegacyVersionMarker()) return legacyUsage
-        val files = legacyUsage.listFiles().orEmpty()
-        if (files.isEmpty() || files.any { deviceFileName(it, "jsonl") == null }) return null
-        val names = files.mapNotNull { deviceFileName(it, "jsonl") }.distinct()
-        val containsHistory = runCatching {
-            names.map { UsageHistoryCodec.decode(AtomicFileStore.readSnapshotText(File(legacyUsage, it))) }
-                .any { !it.isEmpty }
-        }.getOrDefault(false)
-        return legacyUsage.takeIf { containsHistory }
+        val names = files.map { deviceFileName(it, "jsonl") ?: return null }.distinct()
+        val histories = runCatching {
+            names.map {
+                RecentUsageRepository.validateDeviceId(it.substringBeforeLast('.'))
+                UsageHistoryCodec.decode(AtomicFileStore.readSnapshotText(File(legacyUsage, it)))
+            }
+        }.getOrElse { return null }
+        if (histories.any { !it.isEmpty }) return legacyUsage
+        // 空的包索引也能被统计解析器读成空历史。缺少 v2 标记时保留这个歧义路径。
+        return legacyUsage.takeIf {
+            indexedPacks != null && ProtocolNames.ROOT_INDEX_FILE_NAME !in names &&
+                readVersion(versionFile) == VersionJsonCodec.CURRENT_PROTOCOL_VERSION
+        }
     }
 
     val recentDirectory: File get() = if (versionFile.isFile || recent.isDirectory) recent else oldRecent
