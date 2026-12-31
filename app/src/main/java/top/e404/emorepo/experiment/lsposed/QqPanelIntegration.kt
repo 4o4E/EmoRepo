@@ -147,6 +147,8 @@ internal object QqPanelIntegration {
                 attachExistingEmojiButton(activity, hostClassLoader)
             }
         }
+        runCatching { QqSharePreviewImportHook.install(context, hostClassLoader) }
+            .onFailure { log("安装 QQ 新式预览抽屉失败", it) }
     }
 
     private fun installSessionTracker(context: Context, hostClassLoader: ClassLoader) {

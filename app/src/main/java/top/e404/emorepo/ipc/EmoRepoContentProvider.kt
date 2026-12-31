@@ -669,6 +669,8 @@ class EmoRepoContentProvider : ContentProvider() {
         const val MAXIMUM_LOCATOR_VALUE_LENGTH = 1024
         val ALLOWED_QQ_LOCATOR_IDS = setOf(
             "abstract_qq_custom_menu_item",
+            "preview_append_action_item",
+            "emotion_preview_share",
             "chat_panel_init",
             "guild_emoji_button_create",
             "panel_icon_layout_update",

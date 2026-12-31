@@ -315,6 +315,37 @@ internal object QqSymbolLocator {
         val packagePrefix: String,
         private val validator: (Method) -> Boolean,
     ) {
+        PREVIEW_APPEND_ACTION_ITEM(
+            locatorId = "preview_append_action_item",
+            displayName = "QQ 预览附加操作项",
+            traitStrings = arrayOf("AppendActionItem(actionId="),
+            matchAll = true,
+            packagePrefix = "com.tencent.mobileqq.sharepanel.action.",
+            validator = { method ->
+                method.name == "toString" && method.parameterTypes.isEmpty() &&
+                    method.declaringClass.constructors.any { constructor ->
+                        constructor.parameterTypes.contentEquals(
+                            arrayOf(String::class.java, Int::class.javaPrimitiveType, CharSequence::class.java),
+                        )
+                    }
+            },
+        ),
+        EMOTION_PREVIEW_SHARE(
+            locatorId = "emotion_preview_share",
+            displayName = "QQ 表情预览打开分享面板",
+            traitStrings = arrayOf("realShowNewSharePanel, sceneId: "),
+            matchAll = true,
+            packagePrefix = "com.tencent.mobileqq.emotionintegrate.",
+            validator = { method ->
+                method.returnType == Void.TYPE &&
+                    (method.declaringClass.name == EMOTION_PREVIEW_FRAGMENT_CLASS ||
+                        method.parameterTypes.any { it.name == EMOTION_PREVIEW_FRAGMENT_CLASS }) &&
+                    method.parameterTypes.count { model ->
+                        model.name.startsWith("com.tencent.mobileqq.emotionintegrate.") &&
+                            model.methods.any { it.parameterTypes.isEmpty() && it.returnType.name == QQ_PIC_ELEMENT_CLASS }
+                    } == 1
+            },
+        ),
         CHAT_PANEL_INIT(
             locatorId = "chat_panel_init",
             displayName = "QQ 聊天输入栏初始化方法",
@@ -377,5 +408,7 @@ internal object QqSymbolLocator {
         fun isValid(method: Method): Boolean = runCatching { validator(method) }.getOrDefault(false)
     }
 
+    private const val EMOTION_PREVIEW_FRAGMENT_CLASS = "com.tencent.mobileqq.emotionintegrate.AIOEmotionFragment"
+    internal const val QQ_PIC_ELEMENT_CLASS = "com.tencent.qqnt.kernel.nativeinterface.PicElement"
     private const val AIO_PARAM_CLASS = "com.tencent.aio.data.AIOParam"
 }

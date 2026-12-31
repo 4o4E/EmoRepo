@@ -340,16 +340,29 @@ internal object EmoRepoMessageMenuHook {
         }
     }
 
-    fun startPreviewImport(context: Context, previewOwner: Any) {
-        taskQueues.preparation.execute {
-            runCatching {
-                val picture = extractCurrentPreviewPicture(previewOwner)
-                listPacks(context) to listOf(picture)
-            }.onSuccess { (packs, pictures) ->
-                mainHandler.post { showPackChooser(context, packs, pictures) }
-            }.onFailure { error ->
-                log("准备 QQ 大图预览导入失败", error)
-                showPreparationFailure(context, error)
+    // Capture the QQ item when its action sheet opens. Preparation may run after the user swipes away.
+    fun capturePreviewImport(previewOwner: Any): ((Context) -> Unit)? {
+        val picture = extractCurrentPreviewPicture(previewOwner) ?: return null
+        return previewImportAction(picture)
+    }
+
+    fun captureEmotionPreviewImport(model: Any): ((Context) -> Unit)? {
+        val accessor = model.javaClass.methods.singleOrNull { method ->
+            method.parameterTypes.isEmpty() && method.returnType.name == QqSymbolLocator.QQ_PIC_ELEMENT_CLASS
+        }?.apply { isAccessible = true } ?: return null
+        val picture = accessor.invoke(model) ?: return null
+        return previewImportAction(PictureRef(null, null, picture, null))
+    }
+
+    private fun previewImportAction(picture: PictureRef): (Context) -> Unit {
+        return { context ->
+            taskQueues.preparation.execute {
+                runCatching { listPacks(context) }.onSuccess { packs ->
+                    mainHandler.post { showPackChooser(context, packs, listOf(picture), requireOriginal = true) }
+                }.onFailure { error ->
+                    log("准备 QQ 大图预览导入失败", error)
+                    showPreparationFailure(context, error)
+                }
             }
         }
     }
@@ -374,29 +387,18 @@ internal object EmoRepoMessageMenuHook {
         }
     }
 
-    private fun extractCurrentPreviewPicture(previewOwner: Any): PictureRef {
-        val previewContext = if (previewOwner.javaClass.name == "com.tencent.qqnt.aio.gallery.share.s") {
-            previewOwner
-        } else {
-            previewOwner.javaClass.declaredMethods.firstOrNull { method ->
-                method.parameterTypes.isEmpty() &&
-                    method.returnType.name == "com.tencent.qqnt.aio.gallery.share.s"
-            }?.apply { isAccessible = true }?.invoke(previewOwner)
-                ?: error("QQ 大图预览缺少当前图片上下文")
-        }
-        val fields = generateSequence(previewContext.javaClass) { current -> current.superclass }
-            .flatMap { current -> current.declaredFields.asSequence() }
-            .filterNot { field -> Modifier.isStatic(field.modifiers) }
-            .onEach { field -> field.isAccessible = true }
-            .toList()
-        val element = fields.firstOrNull { field ->
-            field.type.name == "com.tencent.qqnt.kernel.nativeinterface.MsgElement"
-        }?.get(previewContext) ?: error("QQ 大图预览缺少当前图片元素")
-        val picture = element.javaClass.getMethod("getPicElement").invoke(element)
-            ?: error("QQ 当前预览项不是图片")
-        val mediaInfo = fields.firstOrNull { field ->
-            field.type.name == "com.tencent.richframework.gallery.bean.RFWLayerItemMediaInfo"
-        }?.get(previewContext)
+    private fun extractCurrentPreviewPicture(previewOwner: Any): PictureRef? {
+        val getter = previewOwner.javaClass.declaredMethods.singleOrNull { method ->
+            !Modifier.isStatic(method.modifiers) && method.parameterTypes.isEmpty() &&
+                method.returnType.name.startsWith("com.tencent.qqnt.aio.gallery.share.") &&
+                previewField(method.returnType, QQ_PREVIEW_MESSAGE_ELEMENT) != null &&
+                previewField(method.returnType, QQ_PREVIEW_MEDIA_INFO) != null
+        }?.apply { isAccessible = true } ?: return null
+        val previewContext = getter.invoke(previewOwner) ?: return null
+        val element = previewField(previewContext.javaClass, QQ_PREVIEW_MESSAGE_ELEMENT)
+            ?.get(previewContext) ?: return null
+        val picture = element.javaClass.getMethod("getPicElement").invoke(element) ?: return null
+        val mediaInfo = previewField(previewContext.javaClass, QQ_PREVIEW_MEDIA_INFO)?.get(previewContext)
         val message = mediaInfo?.javaClass?.methods?.firstOrNull { method ->
             method.name == "getExtraData" && method.parameterTypes.isEmpty()
         }?.invoke(mediaInfo)?.takeIf { value ->
@@ -416,6 +418,13 @@ internal object EmoRepoMessageMenuHook {
         )
     }
 
+    private fun previewField(type: Class<*>, fieldType: String) =
+        generateSequence(type) { current -> current.superclass }
+            .flatMap { current -> current.declaredFields.asSequence() }
+            .filter { field -> !Modifier.isStatic(field.modifiers) && field.type.name == fieldType }
+            .singleOrNull()
+            ?.apply { isAccessible = true }
+
     private fun listPacks(context: Context): List<PanelPack> {
         return importTargetPacks(QqPanelRepository.listPacks(context))
             .also { packs ->
@@ -427,9 +436,14 @@ internal object EmoRepoMessageMenuHook {
         showToast(context, "未添加表情。${importFailureReason(error)}", longer = true)
     }
 
-    private fun showPackChooser(context: Context, packs: List<PanelPack>, pictures: List<PictureRef>) {
+    private fun showPackChooser(
+        context: Context,
+        packs: List<PanelPack>,
+        pictures: List<PictureRef>,
+        requireOriginal: Boolean = false,
+    ) {
         val chooser = EmoRepoImportDialog.show(context, packs, pictures.size) { packId ->
-            importPictures(context, packId, pictures)
+            importPictures(context, packId, pictures, requireOriginal)
         }
         val first = pictures.firstOrNull() ?: return
         taskQueues.preview.execute {
@@ -439,11 +453,16 @@ internal object EmoRepoMessageMenuHook {
         }
     }
 
-    private fun importPictures(context: Context, packId: String, pictures: List<PictureRef>) {
+    private fun importPictures(
+        context: Context,
+        packId: String,
+        pictures: List<PictureRef>,
+        requireOriginal: Boolean,
+    ) {
         taskQueues.imports.execute {
             val sources = runCatching {
                 pictures.mapIndexed { index, picture ->
-                    val source = resolvePictureFile(context, picture)
+                    val source = resolvePictureFile(context, picture, requireOriginal)
                     val md5 = invokeString(picture.picture, "getMd5HexStr")?.lowercase()
                     val sourceName = md5?.let { "$it.bin" } ?: source.name.ifBlank { "qq-image-$index" }
                     sourceName to source
@@ -538,14 +557,20 @@ internal object EmoRepoMessageMenuHook {
         }
     }
 
-    private fun resolvePictureFile(context: Context, reference: PictureRef): File {
-        findMessageCacheFile(reference)?.let { (size, file) ->
+    private fun resolvePictureFile(
+        context: Context,
+        reference: PictureRef,
+        requireOriginal: Boolean = false,
+    ): File {
+        findMessageCacheFile(reference, requireOriginal)?.let { (size, file) ->
             log("使用 QQ 消息缓存：type=$size size=${file.length()}")
             return file
         }
-        reference.message?.let(::findExistingMessagePath)?.let { (method, file) ->
-            log("使用 QQ 消息预下载路径：method=$method size=${file.length()}")
-            return file
+        if (!requireOriginal) {
+            reference.message?.let(::findExistingMessagePath)?.let { (method, file) ->
+                log("使用 QQ 消息预下载路径：method=$method size=${file.length()}")
+                return file
+            }
         }
 
         val picture = reference.picture
@@ -553,7 +578,8 @@ internal object EmoRepoMessageMenuHook {
             .filter { method ->
                 method.parameterTypes.isEmpty() &&
                     method.returnType == String::class.java &&
-                    method.name.contains("path", ignoreCase = true)
+                    method.name.contains("path", ignoreCase = true) &&
+                    (!requireOriginal || method.name in ORIGINAL_PICTURE_PATH_GETTERS)
             }
             .mapNotNull { method ->
                 val value = runCatching { method.invoke(picture) as? String }.getOrNull()
@@ -574,7 +600,7 @@ internal object EmoRepoMessageMenuHook {
             return file
         }
 
-        waitForQqCache(reference)?.let { (source, file) ->
+        waitForQqCache(reference, requireOriginal)?.let { (source, file) ->
             log("等待 QQ 图片缓存完成：source=$source size=${file.length()}")
             return file
         }
@@ -598,7 +624,7 @@ internal object EmoRepoMessageMenuHook {
             downloadPicture(context, md5, url)
         }
         remoteResult.getOrNull()?.let { return it }
-        reference.fallbackFile?.takeIf { file -> file.isFile && file.length() > 0L }?.let { file ->
+        reference.fallbackFile?.takeIf { file -> !requireOriginal && file.isFile && file.length() > 0L }?.let { file ->
             log("使用 QQ 大图预览后备文件：size=${file.length()}")
             return file
         }
@@ -658,19 +684,21 @@ internal object EmoRepoMessageMenuHook {
             }
             .firstOrNull()
 
-    private fun waitForQqCache(reference: PictureRef): Pair<String, File>? {
+    private fun waitForQqCache(reference: PictureRef, requireOriginal: Boolean): Pair<String, File>? {
+        val message = reference.message ?: return null
         repeat(QQ_CACHE_WAIT_ATTEMPTS) {
             Thread.sleep(QQ_CACHE_WAIT_MILLIS)
-            findMessageCacheFile(reference)?.let { (size, file) -> return size to file }
-            reference.message?.let(::findExistingMessagePath)?.let { return it }
+            findMessageCacheFile(reference, requireOriginal)?.let { return it }
+            if (!requireOriginal) findExistingMessagePath(message)?.let { return it }
         }
         return null
     }
 
-    private fun findMessageCacheFile(reference: PictureRef): Pair<String, File>? {
+    private fun findMessageCacheFile(reference: PictureRef, requireOriginal: Boolean): Pair<String, File>? {
         val message = reference.message ?: return null
+        val element = reference.element ?: return null
         val elementId = runCatching {
-            reference.element.javaClass.getMethod("getElementId").invoke(reference.element) as Long
+            element.javaClass.getMethod("getElementId").invoke(element) as Long
         }.getOrNull() ?: return null
         val picSizeClass = XposedHelpers.findClass(
             "com.tencent.mobileqq.aio.msglist.holder.base.PicSize",
@@ -682,7 +710,8 @@ internal object EmoRepoMessageMenuHook {
                 method.parameterTypes[0] == Long::class.javaPrimitiveType &&
                 method.parameterTypes[1] == picSizeClass
         } ?: return null
-        for (name in MESSAGE_CACHE_PRIORITY) {
+        val cacheTypes = if (requireOriginal) listOf("PIC_DOWNLOAD_ORI") else MESSAGE_CACHE_PRIORITY
+        for (name in cacheTypes) {
             val size = picSizeClass.getField(name).get(null)
             val path = runCatching {
                 pathMethod.invoke(message, elementId, size) as? String
@@ -731,9 +760,12 @@ internal object EmoRepoMessageMenuHook {
                 },
         ) { "消息缺少 MsgRecord" }.apply { isAccessible = true }
 
+    private const val QQ_PREVIEW_MESSAGE_ELEMENT = "com.tencent.qqnt.kernel.nativeinterface.MsgElement"
+    private const val QQ_PREVIEW_MEDIA_INFO = "com.tencent.richframework.gallery.bean.RFWLayerItemMediaInfo"
+
     private data class PictureRef(
         val message: Any?,
-        val element: Any,
+        val element: Any?,
         val picture: Any,
         val fallbackFile: File?,
     )
@@ -778,6 +810,7 @@ internal object EmoRepoMessageMenuHook {
     private const val QQ_CACHE_WAIT_MILLIS = 100L
     private const val MAXIMUM_PREWARM_ATTEMPTS = 50
     private const val PREWARM_RETRY_DELAY_MILLIS = 200L
+    private val ORIGINAL_PICTURE_PATH_GETTERS = setOf("getOriginPath", "getOriginImagePath", "getSourcePath")
     private val MESSAGE_CACHE_PRIORITY = listOf(
         "PIC_DOWNLOAD_ORI",
         "PIC_DOWNLOAD_BIG_THUMB",
