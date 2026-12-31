@@ -15,31 +15,34 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -54,6 +57,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,12 +67,12 @@ import androidx.core.content.FileProvider
 import kotlinx.coroutines.launch
 import me.saket.telephoto.zoomable.rememberZoomableState
 import me.saket.telephoto.zoomable.zoomable
-import top.e404.emorepo.protocol.ProtocolNames
 import top.e404.emorepo.protocol.index.EmoticonRecord
 
 private const val PREVIEW_ENTER_DURATION_MS = 240
 private const val PREVIEW_EXIT_DURATION_MS = 210
 private const val FAST_DOUBLE_TAP_TIMEOUT_MS = 100L
+private const val LABEL_BAR_WIDTH_FRACTION = 0.58f
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -83,6 +87,7 @@ fun FullScreenPreview(
     if (records.isEmpty()) return
     val context = LocalContext.current
     val density = LocalDensity.current
+    val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
     val baseViewConfig = LocalViewConfiguration.current
     val fastDoubleTapConfig = remember(baseViewConfig) {
@@ -90,7 +95,8 @@ fun FullScreenPreview(
     }
 
     var actionRecord by remember { mutableStateOf<EmoticonRecord?>(null) }
-    var renameRecord by remember { mutableStateOf<EmoticonRecord?>(null) }
+    val labelDrafts = remember { EmoticonLabelDrafts() }
+    var editingLabel by remember { mutableStateOf(false) }
     var exportRecord by remember { mutableStateOf<EmoticonRecord?>(null) }
     var closing by remember { mutableStateOf(false) }
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
@@ -120,6 +126,7 @@ fun FullScreenPreview(
     fun requestClose() {
         if (closing) return
         closing = true
+        focusManager.clearFocus()
         actionRecord = null
         scope.launch {
             transition.animateTo(
@@ -130,7 +137,18 @@ fun FullScreenPreview(
         }
     }
 
-    BackHandler(enabled = true, onBack = ::requestClose)
+    /** 编辑名称时先退出编辑并保留草稿，未编辑时才关闭预览。 */
+    fun leaveEditingOrClose() {
+        if (editingLabel) focusManager.clearFocus() else requestClose()
+    }
+
+    fun openActions(record: EmoticonRecord) {
+        if (closing) return
+        focusManager.clearFocus()
+        actionRecord = record
+    }
+
+    BackHandler(enabled = true, onBack = ::leaveEditingOrClose)
 
     val progress = transition.value.coerceIn(0f, 1f)
     val liveRecordsByMd5 = remember(state.packs, packName) {
@@ -198,8 +216,8 @@ fun FullScreenPreview(
                         .fillMaxSize()
                         .zoomable(
                             state = zoomableState,
-                            onClick = { requestClose() },
-                            onLongClick = { if (!closing) actionRecord = record },
+                            onClick = { leaveEditingOrClose() },
+                            onLongClick = { openActions(record) },
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -255,7 +273,7 @@ fun FullScreenPreview(
                     )
                 }
             }
-            IconButton(onClick = { if (!closing) actionRecord = activeRecord }) {
+            IconButton(onClick = { openActions(activeRecord) }) {
                 Icon(
                     imageVector = SettingsIcons.MoreVert,
                     contentDescription = "更多操作",
@@ -263,6 +281,38 @@ fun FullScreenPreview(
                     modifier = Modifier.size(24.dp),
                 )
             }
+        }
+
+        key(activeRecord.md5) {
+            val md5 = activeRecord.md5
+            val label = activeRecord.label
+            EmoticonLabelBar(
+                text = labelDrafts.text(md5, label),
+                error = labelDrafts.error(md5),
+                showSave = labelDrafts.isDirty(md5, label),
+                saving = labelDrafts.isSaving(md5),
+                enabled = !closing,
+                onTextChange = { labelDrafts.edit(md5, label, it) },
+                onEditingChange = { editingLabel = it },
+                onSubmit = {
+                    val finished = labelDrafts.submit(md5, label) { text ->
+                        state.updateEmoticonLabel(
+                            packName = packName,
+                            md5 = md5,
+                            rawLabel = text,
+                            onSuccess = { labelDrafts.onSaved(md5) },
+                            onFailure = { message -> labelDrafts.onSaveFailed(md5, message) },
+                        )
+                    }
+                    if (finished) focusManager.clearFocus()
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+                    .padding(vertical = 16.dp)
+                    .fillMaxWidth(LABEL_BAR_WIDTH_FRACTION)
+                    .graphicsLayer { alpha = topBarAlpha },
+            )
         }
 
         actionRecord?.let { record ->
@@ -275,10 +325,6 @@ fun FullScreenPreview(
             ) {
                 PreviewActionSheetContent(
                     fileName = currentRecord.label?.takeIf(String::isNotBlank) ?: currentRecord.name,
-                    onRename = {
-                        actionRecord = null
-                        renameRecord = currentRecord
-                    },
                     onExport = {
                         actionRecord = null
                         exportRecord = currentRecord
@@ -295,74 +341,7 @@ fun FullScreenPreview(
                 )
             }
         }
-
-        renameRecord?.let { target ->
-            EmoticonLabelDialog(
-                initialLabel = target.label.orEmpty(),
-                onDismiss = { renameRecord = null },
-                onConfirm = { newLabel ->
-                    renameRecord = null
-                    state.updateEmoticonLabel(packName, target.md5, newLabel)
-                },
-            )
-        }
     }
-}
-
-@Composable
-private fun EmoticonLabelDialog(
-    initialLabel: String,
-    onDismiss: () -> Unit,
-    onConfirm: (String) -> Unit,
-) {
-    var text by remember(initialLabel) { mutableStateOf(initialLabel) }
-    var error by remember { mutableStateOf<String?>(null) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("命名表情") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { value ->
-                        text = value
-                        error = null
-                    },
-                    singleLine = true,
-                    label = { Text("表情名称（留空清除）") },
-                    supportingText = {
-                        val message = error ?: "用于预览展示、面板搜索与 QQ 输入联想（支持拼音首字母）"
-                        Text(
-                            text = message,
-                            color = if (error != null) {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                        )
-                    },
-                    isError = error != null,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    val validation = runCatching { ProtocolNames.normalizeOptionalLabel(text, "表情名称") }
-                    if (validation.isFailure) {
-                        error = validation.exceptionOrNull()?.message ?: "名称无效"
-                    } else {
-                        onConfirm(text)
-                    }
-                },
-            ) { Text("保存") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
-        },
-    )
 }
 
 /** 缩短双击等待窗口，兼顾双击缩放与极速单击关闭。 */
@@ -374,7 +353,6 @@ private class FastDoubleTapViewConfiguration(
 @Composable
 private fun PreviewActionSheetContent(
     fileName: String,
-    onRename: () -> Unit,
     onExport: () -> Unit,
     onShare: () -> Unit,
 ) {
@@ -398,11 +376,6 @@ private fun PreviewActionSheetContent(
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            PreviewSheetActionItem(
-                icon = SettingsIcons.Label,
-                label = "命名",
-                onClick = onRename,
-            )
             PreviewSheetActionItem(
                 icon = SettingsIcons.Download,
                 label = "导出",

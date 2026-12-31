@@ -466,8 +466,10 @@ class EmoRepoState(
         packName: String,
         md5: String,
         rawLabel: String?,
-        onSuccess: () -> Unit = {},
+        onSuccess: () -> Unit,
+        onFailure: (message: String) -> Unit,
     ) {
+        var succeeded = false
         manage(
             operationName = "update_emoticon_label",
             operation = {
@@ -476,9 +478,11 @@ class EmoRepoState(
                 if (updatedLabel == null) "已清除表情名称" else "已命名为「$updatedLabel」"
             },
             onSuccess = {
+                succeeded = true
                 context.contentResolver.notifyChange(EmoRepoIpcContract.REVISION_URI, null)
                 onSuccess()
             },
+            onComplete = { if (!succeeded) onFailure(message ?: "操作失败") },
         )
     }
 
