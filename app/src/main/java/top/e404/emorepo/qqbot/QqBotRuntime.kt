@@ -16,7 +16,6 @@ import kotlinx.coroutines.launch
 import top.e404.emorepo.config.SettingsStore
 import top.e404.emorepo.diagnostics.DiagnosticLogger
 import top.e404.emorepo.diagnostics.DiagnosticSanitizer
-import top.e404.emorepo.git.GitSyncExecutor
 import top.e404.emorepo.git.GitSyncScheduler
 import top.e404.emorepo.ipc.EmoRepoIpcContract
 import top.e404.emorepo.overlay.EmoRepoAccessibilityService
@@ -283,10 +282,9 @@ object QqBotRuntime {
                 pairing = pairing,
                 repository = repository,
                 transport = apiClient,
-                scope = bootstrapScope,
                 secrets = secrets,
-                syncRunner = { commitMessage ->
-                    GitSyncExecutor(appContext).run(commitMessageOverride = commitMessage)
+                commitAndSchedulePush = { commitMessage ->
+                    GitSyncScheduler.commitAndSchedulePush(appContext, commitMessageOverride = commitMessage)
                 },
                 onLocalRepositoryChanged = {
                     appContext.contentResolver.notifyChange(EmoRepoIpcContract.REVISION_URI, null)
@@ -306,9 +304,6 @@ object QqBotRuntime {
                     if (sessionEpoch.get() == epoch) {
                         mutableState.value = mutableState.value.copy(lastError = message)
                     }
-                },
-                onSyncFailedForRetry = {
-                    GitSyncScheduler.requestAfterModification(appContext)
                 },
             )
             val gateway = QqBotGatewayClient(
@@ -354,7 +349,6 @@ object QqBotRuntime {
                 }
             }
             if (!attached) {
-                runCatching { processor.close() }
                 runCatching { apiClient.close() }
                 return@launch
             }
@@ -374,7 +368,6 @@ object QqBotRuntime {
         val current = activeSession ?: return
         activeSession = null
         runCatching { current.gateway?.stop() }
-        runCatching { current.processor?.close() }
         runCatching { current.scope.cancel() }
         runCatching { current.apiClient?.close() }
     }

@@ -426,6 +426,7 @@ class EmoRepoState(
                                 candidate.recentMaximumRecords,
                             ).trimCurrentDevice()
                             settingsStore.save(candidate)
+                            commitLocalOrScheduleFallback("settings_auto_save")
                         }
                     } else {
                         settingsStore.save(candidate)
@@ -436,12 +437,11 @@ class EmoRepoState(
                 if (candidate.backgroundSyncIntervalMinutes != previous.backgroundSyncIntervalMinutes) {
                     GitSyncScheduler.updatePeriodic(context, candidate)
                 }
-                if (recentFilesMayHaveChanged) {
-                    GitSyncScheduler.requestAfterModification(context)
-                }
+                syncStatus = settingsStore.loadSyncStatus()
                 DiagnosticLogger.info("settings", "settings_auto_saved")
             }.onFailure { error ->
                 if (error is CancellationException) throw error
+                syncStatus = settingsStore.loadSyncStatus()
                 DiagnosticLogger.error("settings", "settings_auto_save_failed", error = error)
             }
         }
@@ -457,6 +457,8 @@ class EmoRepoState(
                             setupComplete = true,
                             remoteUrl = settings.remoteUrl,
                         ).validated()
+                        val recentFilesMayHaveChanged = valid.deviceId != settings.deviceId ||
+                            valid.recentMaximumRecords != settings.recentMaximumRecords
                         if (valid.deviceId != settings.deviceId) {
                             RecentUsageRepository(
                                 repositoryDirectory,
@@ -470,21 +472,23 @@ class EmoRepoState(
                             valid.recentMaximumRecords,
                         ).trimCurrentDevice()
                         settingsStore.save(valid)
+                        if (recentFilesMayHaveChanged) {
+                            commitLocalOrScheduleFallback("settings_save")
+                        }
                         valid
                     }
                 }
             }
             result.onSuccess { valid ->
-                val recentFilesMayHaveChanged = valid.deviceId != settings.deviceId ||
-                    valid.recentMaximumRecords != settings.recentMaximumRecords
                 settings = valid
+                syncStatus = settingsStore.loadSyncStatus()
                 EmoRepoAccessibilityService.refreshFromSettings()
                 GitSyncScheduler.updatePeriodic(context, valid)
-                if (recentFilesMayHaveChanged) GitSyncScheduler.requestAfterModification(context)
                 message = "设置已保存"
                 DiagnosticLogger.info("settings", "settings_saved")
             }.onFailure { error ->
                 if (error is CancellationException) throw error
+                syncStatus = settingsStore.loadSyncStatus()
                 DiagnosticLogger.error("settings", "settings_save_failed", error = error)
                 message = error.message ?: "保存设置失败"
             }
@@ -523,6 +527,9 @@ class EmoRepoState(
             val result = withContext(Dispatchers.IO) { runCatching { GitSyncExecutor(context).run() } }
             syncStatus = settingsStore.loadSyncStatus()
             result.onSuccess { outcome ->
+                if (outcome.hasMoreLocalCommits) {
+                    GitSyncScheduler.requestAfterModification(context)
+                }
                 packs = withContext(Dispatchers.IO) { repository.listPacks() }
                 withContext(Dispatchers.IO) { GitMaintenanceScheduler.requestAutomaticIfNeeded(context) }
                 refreshRepositoryStatus()
@@ -531,7 +538,8 @@ class EmoRepoState(
                 }
             }.onFailure { error ->
                 if (error is CancellationException) throw error
-                message = error.message ?: "同步失败"
+                // 失败详情已通过 Android 系统通知与设置页同步状态展示，不再依赖短暂 Toast。
+                message = null
             }
             busy = false
         }
@@ -799,9 +807,16 @@ class EmoRepoState(
             DiagnosticLogger.info("repository", "operation_started", fields = mapOf("operation" to operationName))
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    RepositoryLocks.forMutation(repositoryDirectory).withLock { repository.operation() }
+                    RepositoryLocks.forMutation(repositoryDirectory).withLock {
+                        val summary = repository.operation()
+                        // 统一路径：写入完成后立刻在写入锁内完成本地 commit，再登记 10 秒尾沿防抖推送；
+                        // 若提交失败，文件已落盘，交由 Android 系统通知与后台重试，不再误弹底部失败条。
+                        commitLocalOrScheduleFallback(operationName)
+                        summary
+                    }
                 }
             }
+            syncStatus = settingsStore.loadSyncStatus()
             message = result.fold(
                 onSuccess = {
                     DiagnosticLogger.info(
@@ -812,7 +827,6 @@ class EmoRepoState(
                             "durationMillis" to (System.nanoTime() - started) / 1_000_000L,
                         ),
                     )
-                    GitSyncScheduler.requestAfterModification(context)
                     it
                 },
                 onFailure = { error ->
@@ -835,6 +849,26 @@ class EmoRepoState(
             busy = false
             if (result.isSuccess) onSuccess()
             onComplete()
+        }
+    }
+
+    /**
+     * 本地仓库变更已落盘后立刻 commit；提交异常时已由 GitSyncExecutor 发出 Android 系统通知，
+     * 此处仅记日志并兜底登记后台防抖重试，不把提交失败覆盖成操作本身的失败或底部提示条。
+     */
+    private fun commitLocalOrScheduleFallback(operationName: String) {
+        runCatching {
+            GitSyncScheduler.commitAndSchedulePush(context)
+        }.onFailure { error ->
+            if (error is CancellationException) throw error
+            DiagnosticLogger.error(
+                component = "repository",
+                event = "post_mutation_commit_failed",
+                message = error.message ?: "本地提交失败",
+                fields = mapOf("operation" to operationName),
+                error = error,
+            )
+            GitSyncScheduler.requestAfterModification(context)
         }
     }
 

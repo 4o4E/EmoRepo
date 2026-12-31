@@ -3,11 +3,17 @@ package top.e404.emorepo.git
 import java.io.File
 import top.e404.emorepo.config.AppSettings
 
+data class GitCommitResult(
+    val committed: Boolean,
+    val headShortHash: String? = null,
+)
+
 data class GitSyncResult(
     val committed: Boolean,
     val warnings: List<String>,
     val pushed: Boolean = false,
     val headShortHash: String? = null,
+    val hasMoreLocalCommits: Boolean = false,
 )
 
 data class GitMaintenanceResult(
@@ -50,6 +56,12 @@ interface GitRepositoryService {
     fun isValidRepository(repositoryDirectory: File): Boolean
 
     fun cloneRepository(remoteUrl: String, token: String?, repositoryDirectory: File)
+
+    fun commitLocalChanges(
+        repositoryDirectory: File,
+        settings: AppSettings,
+        observer: GitSyncObserver = GitSyncObserver.NONE,
+    ): GitCommitResult
 
     fun sync(
         repositoryDirectory: File,

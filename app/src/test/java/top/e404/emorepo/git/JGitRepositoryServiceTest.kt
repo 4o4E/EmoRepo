@@ -76,6 +76,110 @@ class JGitRepositoryServiceTest {
     }
 
     @Test
+    fun `commitLocalChanges does not block on fetch or push and push locks target commit SHA`() {
+        val remote = createRemoteWithInitialCommit()
+        val local = clone(remote, "commit-concurrent-local")
+        val service = JGitRepositoryService()
+        val worker = Executors.newSingleThreadExecutor()
+        var committedDuringFetch = false
+        var committedDuringPush = false
+
+        try {
+            File(local, "first.txt").writeText("first")
+            val firstCommit = service.commitLocalChanges(local, settings())
+            assertTrue(firstCommit.committed)
+            assertFalse(service.commitLocalChanges(local, settings()).committed)
+
+            val firstSync = service.sync(local, settings(), token = null) { event ->
+                if (event.stage == GitSyncStage.FETCH && event.outcome == GitSyncStageOutcome.STARTED) {
+                    val result = worker.submit(Callable {
+                        File(local, "during-fetch.txt").writeText("during-fetch")
+                        service.commitLocalChanges(local, settings())
+                    }).get(3, TimeUnit.SECONDS)
+                    assertTrue("fetch 期间应允许立刻本地 commit", result.committed)
+                    committedDuringFetch = true
+                }
+                if (event.stage == GitSyncStage.PUSH && event.outcome == GitSyncStageOutcome.STARTED) {
+                    val result = worker.submit(Callable {
+                        File(local, "during-push.txt").writeText("during-push")
+                        service.commitLocalChanges(local, settings())
+                    }).get(3, TimeUnit.SECONDS)
+                    assertTrue("push 期间应允许立刻本地 commit", result.committed)
+                    committedDuringPush = true
+                }
+            }
+
+            assertTrue(committedDuringFetch)
+            assertTrue(committedDuringPush)
+            assertTrue(firstSync.pushed)
+            assertTrue("push 期间产生新提交时应标记 hasMoreLocalCommits", firstSync.hasMoreLocalCommits)
+
+            // 第一轮只推锁定 SHA：远端此时应包含 first 与 during-fetch，不含 during-push
+            val midVerification = clone(remote, "commit-concurrent-mid")
+            assertEquals("first", File(midVerification, "first.txt").readText())
+            assertEquals("during-fetch", File(midVerification, "during-fetch.txt").readText())
+            assertFalse(File(midVerification, "during-push.txt").exists())
+
+            // 续推一轮后，during-push 也安全推送到远端且不再残留未推提交
+            val secondSync = service.sync(local, settings(), token = null)
+            assertTrue(secondSync.pushed)
+            assertFalse(secondSync.hasMoreLocalCommits)
+            val finalVerification = clone(remote, "commit-concurrent-final")
+            assertEquals("during-push", File(finalVerification, "during-push.txt").readText())
+        } finally {
+            worker.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `commitLocalChanges fails fast when author identity is missing`() {
+        val remote = createRemoteWithInitialCommit()
+        val local = clone(remote, "missing-author-local")
+        File(local, "local-change.txt").writeText("local")
+
+        val result = runCatching {
+            JGitRepositoryService().commitLocalChanges(
+                local,
+                settings().copy(authorName = "", authorEmail = ""),
+            )
+        }
+        assertTrue(result.isFailure)
+    }
+
+    @Test
+    fun `commitLocalChanges aborts leftover interrupted rebase before committing`() {
+        val remote = createRemoteWithInitialCommit()
+        val local = clone(remote, "interrupted-rebase-local")
+        val other = clone(remote, "interrupted-rebase-other")
+
+        File(local, "initial.txt").writeText("local-conflict")
+        Git.open(local).use { git ->
+            git.add().addFilepattern(".").call()
+            val identity = PersonIdent("Test", "test@example.com")
+            git.commit().setMessage("local conflict").setAuthor(identity).setCommitter(identity).call()
+        }
+        File(other, "initial.txt").writeText("remote-conflict")
+        commitAndPush(other, "remote conflict")
+
+        // 模拟上次后台 rebase 冲突停在半途被强杀
+        Git.open(local).use { git ->
+            git.fetch().call()
+            val rebaseResult = git.rebase().setUpstream("refs/remotes/origin/master").call()
+            assertEquals(org.eclipse.jgit.api.RebaseResult.Status.STOPPED, rebaseResult.status)
+            assertTrue(git.repository.repositoryState.isRebasing)
+        }
+
+        File(local, "new-after-crash.txt").writeText("ok")
+        val commitResult = JGitRepositoryService().commitLocalChanges(local, settings())
+
+        assertTrue(commitResult.committed)
+        Git.open(local).use { git ->
+            assertFalse(git.repository.repositoryState.isRebasing)
+            assertTrue(git.status().call().isClean)
+        }
+    }
+
+    @Test
     fun `local git stage does not block emoticon or recent reads`() {
         val remote = createRemoteWithInitialCommit()
         val local = clone(remote, "stage-non-blocking-read")

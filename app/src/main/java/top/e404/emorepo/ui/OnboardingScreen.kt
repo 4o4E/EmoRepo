@@ -1,6 +1,12 @@
 package top.e404.emorepo.ui
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +24,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -25,19 +32,38 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import top.e404.emorepo.config.SetupInput
 import top.e404.emorepo.config.validateHttpsRemote
 import top.e404.emorepo.config.validated
 
+internal object NotificationPermissionPromptPrefs {
+    private const val PREFERENCES_NAME = "emorepo_ui_prompts"
+    private const val KEY_SYNC_NOTIFICATION_ASKED = "sync_notification_permission_asked"
+
+    fun hasPrompted(context: Context): Boolean =
+        context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_SYNC_NOTIFICATION_ASKED, false)
+
+    fun markPrompted(context: Context) {
+        context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+            .edit { putBoolean(KEY_SYNC_NOTIFICATION_ASKED, true) }
+    }
+}
+
 @Composable
 fun OnboardingScreen(state: EmoRepoState) {
+    val context = LocalContext.current
     var step by rememberSaveable { mutableIntStateOf(0) }
     var remoteUrl by rememberSaveable { mutableStateOf(state.settings.remoteUrl) }
     var token by rememberSaveable { mutableStateOf("") }
@@ -47,8 +73,13 @@ fun OnboardingScreen(state: EmoRepoState) {
     var localError by rememberSaveable { mutableStateOf<String?>(null) }
 
     val activeStep = if (state.postSetupGuidePending) 3 else step
-    BackHandler(enabled = state.postSetupGuidePending) {
+    val completeGuide: () -> Unit = {
+        // 新装用户已在第 4 步看过通知权限引导，进入主界面后不再重复突然弹窗。
+        NotificationPermissionPromptPrefs.markPrompted(context)
         state.finishPostSetupGuide()
+    }
+    BackHandler(enabled = state.postSetupGuidePending) {
+        completeGuide()
     }
 
     Box(Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -101,8 +132,8 @@ fun OnboardingScreen(state: EmoRepoState) {
             ) {
                 when {
                     activeStep == 3 -> {
-                        TextButton(onClick = state::finishPostSetupGuide) { Text("跳过") }
-                        Button(onClick = state::finishPostSetupGuide) { Text("完成并进入主页") }
+                        TextButton(onClick = completeGuide) { Text("跳过") }
+                        Button(onClick = completeGuide) { Text("完成并进入主页") }
                     }
                     else -> {
                         if (activeStep > 0) {
@@ -255,12 +286,53 @@ private fun SetupSummary(
 
 @Composable
 private fun AccessibilitySetupStep(state: EmoRepoState) {
+    val context = LocalContext.current
     val current = state.settings
-    Text("无障碍与悬浮窗（可选）", style = MaterialTheme.typography.titleLarge)
+    var notificationGranted by remember {
+        mutableStateOf(
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                ) == PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    val notificationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        notificationGranted = granted
+        NotificationPermissionPromptPrefs.markPrompted(context)
+    }
+
+    Text("通知与无障碍悬浮窗（可选）", style = MaterialTheme.typography.titleLarge)
     Text(
-        "仓库已克隆完成。此步骤仅在设备无 Root / LSPosed 环境，或需要在微信中使用时才需要配置；如果只使用 QQ LSPosed 模式，可直接点击下方「跳过」。",
+        "仓库已克隆完成。建议开启通知权限以便后台推送或提交异常时及时提醒；无障碍仅在无 Root / LSPosed 环境或使用微信时需要配置。",
         style = MaterialTheme.typography.bodyMedium,
     )
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        Card(Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("同步异常通知", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "表情修改后会立刻本地提交并在后台防抖推送；开启通知权限后，网络失败、凭据失效或冲突时会通过系统通知提醒，同步恢复后自动清除。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedButton(
+                    enabled = !notificationGranted,
+                    onClick = {
+                        NotificationPermissionPromptPrefs.markPrompted(context)
+                        notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    },
+                ) {
+                    Text(if (notificationGranted) "通知权限已开启" else "开启通知权限")
+                }
+            }
+        }
+    }
     Card(Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(16.dp),

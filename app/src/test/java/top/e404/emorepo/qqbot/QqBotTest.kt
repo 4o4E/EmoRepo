@@ -3,10 +3,6 @@ package top.e404.emorepo.qqbot
 import com.google.gson.JsonParser
 import java.io.File
 import java.nio.file.Files
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.eclipse.jgit.api.Git
 import org.junit.Assert.assertEquals
@@ -18,7 +14,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import top.e404.emorepo.config.AppSettings
-import top.e404.emorepo.git.GitSyncResult
 import top.e404.emorepo.git.JGitRepositoryService
 import top.e404.emorepo.repository.EmoticonRepository
 
@@ -50,8 +45,47 @@ class QqBotTest {
         assertEquals(QqBotKeepAliveMode.ACCESSIBILITY_SERVICE, validated.keepAliveMode)
         assertFalse(validated.autoStartOnBoot)
         assertEquals("更新表情", validated.commitMessage)
-        assertEquals("", validated.msgOnAdded)
-        assertEquals("已添加到<package>表情包中", validated.msgOnPushed)
+        assertEquals("已添加到<package>表情包中", validated.msgOnAdded)
+    }
+
+    @Test
+    fun `resolveMigratedAddedMessage upgrades legacy default and custom push templates`() {
+        // 旧版默认组合（added="" + pushed="已添加到<package>表情包中"）直接更新为新默认
+        assertEquals(
+            "已添加到<package>表情包中",
+            resolveMigratedAddedMessage(
+                hasLegacyPushedKey = true,
+                storedAdded = "",
+                storedLegacyPushed = "已添加到<package>表情包中",
+            ),
+        )
+        // 旧版用户自定义了 pushed 文案时无缝搬运到 added
+        assertEquals(
+            "收到：<package>",
+            resolveMigratedAddedMessage(
+                hasLegacyPushedKey = true,
+                storedAdded = "",
+                storedLegacyPushed = "收到：<package>",
+            ),
+        )
+        // 旧版已配置自定义 added 文案时保持优先
+        assertEquals(
+            "立刻收到",
+            resolveMigratedAddedMessage(
+                hasLegacyPushedKey = true,
+                storedAdded = "立刻收到",
+                storedLegacyPushed = "推送完成",
+            ),
+        )
+        // 旧版显式清空两个模板时保留留空
+        assertEquals(
+            "",
+            resolveMigratedAddedMessage(
+                hasLegacyPushedKey = true,
+                storedAdded = "",
+                storedLegacyPushed = "",
+            ),
+        )
     }
 
     @Test
@@ -127,7 +161,7 @@ class QqBotTest {
     }
 
     @Test
-    fun `processor handles pairing unsupported images debounce jgit sync and duplicates end to end`() = runBlocking {
+    fun `processor commits immediately replies immediately and queues unified debounced push`() = runBlocking {
         val rootTmp = Files.createTempDirectory("emorepo-qqbot-test-").toFile()
         try {
             val bareDir = File(rootTmp, "remote.git")
@@ -135,7 +169,6 @@ class QqBotTest {
 
             val localDir = File(rootTmp, "local")
             val gitService = JGitRepositoryService(remoteValidator = {})
-            // 初始种子提交，创建默认包“收件箱”
             val seedDir = File(rootTmp, "seed")
             Git.cloneRepository().setURI(bareDir.toURI().toString()).setDirectory(seedDir).call().use { git ->
                 val seedRepo = EmoticonRepository(seedDir)
@@ -158,10 +191,8 @@ class QqBotTest {
                 enabled = true,
                 appId = "12345",
                 defaultPackage = "收件箱",
-                pushDebounceSeconds = 60,
                 commitMessage = "更新表情",
-                msgOnAdded = "",
-                msgOnPushed = "已添加到<package>表情包中（<count>张，<commit>）",
+                msgOnAdded = "已添加到<package>表情包中（<count>张，<commit>）",
                 msgOnDuplicate = "重复：<package>",
                 msgUnsupported = "不支持",
             )
@@ -190,21 +221,21 @@ class QqBotTest {
                     downloads[rawUrl] ?: error("missing url: $rawUrl")
             }
 
-            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             var localChanges = 0
+            var scheduledPushCount = 0
             val processor = QqBotProcessor(
                 settings = botSettings,
                 pairing = pairing,
                 repository = repo,
                 transport = transport,
-                scope = scope,
                 secrets = listOf("secret"),
-                syncRunner = { commitMsg ->
-                    gitService.sync(
+                commitAndSchedulePush = { commitMsg ->
+                    val committed = gitService.commitLocalChanges(
                         localDir,
                         appSettings.copy(commitMessage = commitMsg),
-                        token = null,
                     )
+                    if (committed.committed) scheduledPushCount += 1
+                    committed
                 },
                 onLocalRepositoryChanged = { localChanges += 1 },
                 logger = object : QqBotLogger {
@@ -234,7 +265,7 @@ class QqBotTest {
             assertEquals("不支持", replies[1].third)
             assertEquals("不支持", replies[2].third)
 
-            // 5. 发送有效图片 -> MSG_ON_ADDED 留空不发，防抖无感，冲刷同步后推送并回复
+            // 5. 发送有效图片 -> 立刻本地 commit、立刻回复默认文案并登记防抖推送
             processor.handleMessage(
                 QqC2cMessageEvent("m5", "USER_1", "", listOf(QqC2cAttachment("https://img.test/ok.png"))),
             )
@@ -242,36 +273,38 @@ class QqBotTest {
             processor.handleMessage(
                 QqC2cMessageEvent("m5", "USER_1", "", listOf(QqC2cAttachment("https://img.test/ok.png"))),
             )
-            assertEquals(3, replies.size)
-            assertTrue(localChanges >= 1)
-
-            processor.flushNow()
             assertEquals(4, replies.size)
+            assertEquals(1, scheduledPushCount)
+            assertTrue(localChanges >= 1)
             assertTrue(replies[3].third.startsWith("已添加到收件箱表情包中（1张，"))
 
-            // 校验远端 bare 仓库确实收到提交且 commit message 为“更新表情”
+            // 本地工作区已干净且最新 commit message 为“更新表情”
             Git.open(localDir).use { git ->
+                assertTrue(git.status().call().isClean)
                 val latest = git.log().setMaxCount(1).call().first()
                 assertEquals("更新表情", latest.shortMessage)
             }
 
-            // 6. 重复发送同一张图回复重复提示
+            // 后台统一同步把本地提交推至远端，不额外产生二次回复
+            val syncResult = gitService.sync(localDir, appSettings, token = null)
+            assertTrue(syncResult.pushed)
+            assertEquals(4, replies.size)
+
+            // 6. 重复发送同一张图回复重复提示，且不触发新提交和推送
             processor.handleMessage(
                 QqC2cMessageEvent("m6", "USER_1", "", listOf(QqC2cAttachment("https://img.test/ok.png"))),
             )
             assertEquals(5, replies.size)
             assertEquals("重复：收件箱", replies[4].third)
-
-            processor.close()
-            scope.cancel()
+            assertEquals(1, scheduledPushCount)
         } finally {
             rootTmp.deleteRecursively()
         }
     }
 
     @Test
-    fun `processor triggers fallback retry callback when sync fails`() = runBlocking {
-        val rootTmp = Files.createTempDirectory("emorepo-qqbot-retry-").toFile()
+    fun `processor reports error when immediate local commit fails`() = runBlocking {
+        val rootTmp = Files.createTempDirectory("emorepo-qqbot-commit-fail-").toFile()
         try {
             val repo = EmoticonRepository(rootTmp)
             repo.createPack("收件箱")
@@ -291,22 +324,19 @@ class QqBotTest {
 
                 override fun downloadAttachment(rawUrl: String): ByteArray = samplePng
             }
-            var fallbackRetries = 0
-            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            var activityError: String? = null
             val processor = QqBotProcessor(
                 settings = QqBotSettings(
                     enabled = true,
                     appId = "1",
                     defaultPackage = "收件箱",
-                    pushDebounceSeconds = 60,
                 ),
                 pairing = pairing,
                 repository = repo,
                 transport = transport,
-                scope = scope,
                 secrets = emptyList(),
-                syncRunner = { throw IllegalStateException("offline network") },
-                onSyncFailedForRetry = { fallbackRetries += 1 },
+                commitAndSchedulePush = { throw IllegalStateException("缺少 Git 作者名或邮箱") },
+                onActivityError = { activityError = it },
                 logger = object : QqBotLogger {
                     override fun info(event: String, fields: Map<String, Any?>) = Unit
                     override fun error(event: String, message: String, error: Throwable?, secrets: List<String>) = Unit
@@ -315,12 +345,10 @@ class QqBotTest {
             processor.handleMessage(
                 QqC2cMessageEvent("m1", "USER_1", "", listOf(QqC2cAttachment("https://img.test/a.png"))),
             )
-            processor.flushNow()
-            assertEquals(1, fallbackRetries)
+            assertNotNull(activityError)
+            assertTrue(activityError!!.contains("缺少 Git 作者名或邮箱"))
             assertEquals(1, replies.size)
-            assertTrue(replies[0].contains("offline network"))
-            processor.close()
-            scope.cancel()
+            assertTrue(replies[0].contains("缺少 Git 作者名或邮箱"))
         } finally {
             rootTmp.deleteRecursively()
         }

@@ -72,6 +72,41 @@ class JGitRepositoryService(
         }
     }
 
+    /**
+     * 立刻在仓库写入锁内提交本地变更，不获取同步网络锁，确保后台 fetch/push 期间不阻塞写入与提交。
+     */
+    override fun commitLocalChanges(
+        repositoryDirectory: File,
+        settings: AppSettings,
+        observer: GitSyncObserver,
+    ): GitCommitResult {
+        val root = repositoryDirectory.canonicalFile
+        val contentRepository = EmoticonRepository(root)
+        return contentRepository.withGitMutation {
+            Git.open(root).use { git ->
+                val repository = git.repository
+                require(!repository.isBare) { "不支持 bare 仓库" }
+                if (repository.repositoryState.isRebasing) {
+                    git.rebase().setOperation(RebaseCommand.Operation.ABORT).call()
+                }
+                traced(observer, GitSyncStage.PRECHECK) {
+                    require(repository.repositoryState == RepositoryState.SAFE) {
+                        "仓库处于未完成状态: ${repository.repositoryState.description}"
+                    }
+                    recoverStaleIndexLock(repository, observer)
+                }
+                val committed = commitLocalChangesInternal(git, settings, observer)
+                val headShortHash = runCatching {
+                    repository.resolve(Constants.HEAD)?.abbreviate(7)?.name()
+                }.getOrNull()
+                GitCommitResult(
+                    committed = committed,
+                    headShortHash = headShortHash,
+                )
+            }
+        }
+    }
+
     override fun sync(
         repositoryDirectory: File,
         settings: AppSettings,
@@ -94,12 +129,12 @@ class JGitRepositoryService(
                         }
                         recoverStaleIndexLock(repository, observer)
                     }
-                    commitLocalChanges(git, settings, observer)
+                    commitLocalChangesInternal(git, settings, observer)
                 }
                 val warnings = mutableListOf<String>()
                 val provider = credentials(token)
 
-                // fetch 只修改 Git 对象和远端引用，不能用网络等待占住仓库写入锁。
+                // fetch 只修改 Git 对象和远端引用，不持有仓库写入锁，允许前台继续写入与立刻 commit。
                 traced(observer, GitSyncStage.FETCH) {
                     val fetch = git.fetch().setRemote(DEFAULT_REMOTE)
                     provider?.let(fetch::setCredentialsProvider)
@@ -107,11 +142,17 @@ class JGitRepositoryService(
                 }
 
                 val branch = repository.branch
-                val upstream = BranchConfig(repository.config, branch).trackingBranch
-                    ?: "$REMOTE_PREFIX$branch"
+                val branchConfig = BranchConfig(repository.config, branch)
+                val upstream = branchConfig.trackingBranch ?: "$REMOTE_PREFIX$branch"
+                val remoteBranch = branchConfig.merge
+                    ?.removePrefix(Constants.R_HEADS)
+                    ?.takeIf(String::isNotBlank)
+                    ?: branch
+                var targetCommitId: org.eclipse.jgit.lib.ObjectId? = null
+                var needsPush = false
                 contentRepository.withGitMutation {
-                    // fetch 期间允许本地写入；rebase 前补提一次，避免带脏工作树进入 rebase。
-                    committed = commitLocalChanges(git, settings, observer) || committed
+                    // fetch 期间允许本地写入与提交；rebase 前补提残留未提交改动（如 recent CSV）。
+                    committed = commitLocalChangesInternal(git, settings, observer) || committed
                     traced(observer, GitSyncStage.REBASE, mapOf("branch" to branch)) {
                         var result = git.rebase().setUpstream(upstream).call()
                         while (result.status == RebaseResult.Status.STOPPED) {
@@ -127,30 +168,48 @@ class JGitRepositoryService(
                         // 根索引存在时必须与 rebase 后的实际表情包目录严格一致。
                         contentRepository.validateLivePacks()
                     }
+                    // 锁定此刻已校验的固定提交 SHA 并立即释放写入锁，push 期间允许本地继续新 commit。
+                    targetCommitId = repository.resolve(Constants.HEAD)
+                    val upstreamId = repository.resolve(upstream)
+                    needsPush = targetCommitId != null && targetCommitId != upstreamId
                 }
 
-                // push 只上传已经提交的对象；期间新增的工作树修改由下一次同步处理。
+                // push 仅上传锁定的 targetCommitId，不持有写入锁，期间新增本地提交由下一轮续推。
                 var pushed = false
-                traced(observer, GitSyncStage.PUSH) {
-                    val push = git.push().setRemote(DEFAULT_REMOTE)
-                    provider?.let(push::setCredentialsProvider)
-                    val updates = push.call().flatMap { it.remoteUpdates }
-                    val rejected = updates.filterNot { it.status in SUCCESSFUL_PUSH_STATUSES }
-                    if (rejected.isNotEmpty()) {
-                        throw ProtocolException(
-                            "push 失败: " + rejected.joinToString { "${it.remoteName}=${it.status}" },
-                        )
+                val pushTarget = targetCommitId
+                if (needsPush && pushTarget != null) {
+                    traced(observer, GitSyncStage.PUSH) {
+                        val push = git.push()
+                            .setRemote(DEFAULT_REMOTE)
+                            .setRefSpecs(RefSpec("${pushTarget.name()}:${Constants.R_HEADS}$remoteBranch"))
+                        provider?.let(push::setCredentialsProvider)
+                        val updates = push.call().flatMap { it.remoteUpdates }
+                        val rejected = updates.filterNot { it.status in SUCCESSFUL_PUSH_STATUSES }
+                        if (rejected.isNotEmpty()) {
+                            throw ProtocolException(
+                                "push 失败: " + rejected.joinToString { "${it.remoteName}=${it.status}" },
+                            )
+                        }
+                        pushed = updates.any { it.status == RemoteRefUpdate.Status.OK }
+                        if (pushed && repository.resolve(upstream) != pushTarget) {
+                            repository.updateRef(upstream).apply {
+                                setNewObjectId(pushTarget)
+                                update()
+                            }
+                        }
                     }
-                    pushed = updates.any { it.status == RemoteRefUpdate.Status.OK }
+                } else {
+                    observer.onEvent(GitSyncStageEvent(GitSyncStage.PUSH, GitSyncStageOutcome.SKIPPED))
                 }
-                val headShortHash = runCatching {
-                    repository.resolve(Constants.HEAD)?.abbreviate(7)?.name()
-                }.getOrNull()
+                val currentHead = runCatching { repository.resolve(Constants.HEAD) }.getOrNull()
+                val hasMoreLocalCommits = pushTarget != null && currentHead != null && currentHead != pushTarget
+                val headShortHash = (pushTarget ?: currentHead)?.abbreviate(7)?.name()
                 GitSyncResult(
                     committed = committed,
                     warnings = warnings,
                     pushed = pushed,
                     headShortHash = headShortHash,
+                    hasMoreLocalCommits = hasMoreLocalCommits,
                 )
             }
         }
@@ -306,7 +365,7 @@ class JGitRepositoryService(
         }.gc().get()
     }
 
-    private fun commitLocalChanges(
+    private fun commitLocalChangesInternal(
         git: Git,
         settings: AppSettings,
         observer: GitSyncObserver,
@@ -317,11 +376,19 @@ class JGitRepositoryService(
             observer.onEvent(GitSyncStageEvent(GitSyncStage.COMMIT, GitSyncStageOutcome.SKIPPED))
             return false
         }
+        require(settings.authorName.isNotBlank() && settings.authorEmail.isNotBlank()) {
+            "缺少 Git 作者名或邮箱，无法提交"
+        }
         traced(observer, GitSyncStage.STAGE) {
             git.add().addFilepattern(".").call()
             git.add().addFilepattern(".").setUpdate(true).call()
         }
-        if (git.status().call().isClean) {
+        val hasStagedChanges = if (git.repository.resolve(Constants.HEAD) == null) {
+            git.status().call().added.isNotEmpty()
+        } else {
+            git.diff().setCached(true).call().isNotEmpty()
+        }
+        if (!hasStagedChanges) {
             observer.onEvent(GitSyncStageEvent(GitSyncStage.COMMIT, GitSyncStageOutcome.SKIPPED))
             return false
         }

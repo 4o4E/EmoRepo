@@ -378,7 +378,17 @@ class EmoRepoContentProvider : ContentProvider() {
         val repositoryChanged = result.items.any { it.status == ManagementStatus.SUCCESS }
         if (repositoryChanged) {
             appContext.contentResolver.notifyChange(EmoRepoIpcContract.REVISION_URI, null)
-            GitSyncScheduler.requestAfterModification(appContext)
+            runCatching {
+                GitSyncScheduler.commitAndSchedulePush(appContext)
+            }.onFailure { error ->
+                DiagnosticLogger.error(
+                    component = "provider",
+                    event = "import_commit_failed",
+                    message = error.message ?: "导入后本地提交失败",
+                    error = error,
+                )
+                GitSyncScheduler.requestAfterModification(appContext)
+            }
         }
         val successCount = result.items.count { it.status == ManagementStatus.SUCCESS }
         val duplicateCount = result.items.count { it.status == ManagementStatus.DUPLICATE }

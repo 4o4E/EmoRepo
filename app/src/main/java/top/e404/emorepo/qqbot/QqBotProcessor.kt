@@ -1,13 +1,8 @@
 package top.e404.emorepo.qqbot
 
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import top.e404.emorepo.diagnostics.DiagnosticLogger
 import top.e404.emorepo.diagnostics.DiagnosticSanitizer
-import top.e404.emorepo.git.GitSyncResult
+import top.e404.emorepo.git.GitCommitResult
 import top.e404.emorepo.protocol.ProtocolException
 import top.e404.emorepo.repository.EmoticonRepository
 import top.e404.emorepo.repository.ImageContentInspector
@@ -36,33 +31,22 @@ interface QqBotLogger {
  * - msg_id 幂等去重
  * - 一次性内存配对码 / 白名单鉴权（非授权消息静默忽略）
  * - 附件下载与魔数校验（不支持的消息/图片回复 msgUnsupported）
- * - 直写本机 EmoticonRepository（默认包不存在 fast-fail）并触发 UI/悬浮窗刷新
- * - 无感尾沿防抖合并后执行独立 Git 同步并按配置模板被动回复
+ * - 与 App 手动添加共用同一路径：直写 EmoticonRepository -> 立刻本地 commit -> 立刻回复 -> 登记统一 10 秒防抖推送
  */
 class QqBotProcessor(
     private val settings: QqBotSettings,
     private val pairing: QqBotPairingSession,
     private val repository: EmoticonRepository,
     private val transport: QqBotTransport,
-    private val scope: CoroutineScope,
     private val secrets: List<String>,
-    private val syncRunner: (commitMessage: String) -> GitSyncResult,
+    private val commitAndSchedulePush: (commitMessage: String) -> GitCommitResult,
     private val onLocalRepositoryChanged: () -> Unit = {},
     private val onPairedChanged: () -> Unit = {},
     private val onActivityError: (String) -> Unit = {},
-    private val onSyncFailedForRetry: () -> Unit = {},
     private val logger: QqBotLogger = QqBotLogger.DIAGNOSTIC,
 ) {
     private val dedupLock = Any()
     private val seenMsgIds = LinkedHashSet<String>()
-
-    private val batchLock = Any()
-    private var pendingBatch: PendingPushBatch? = null
-    private var debounceJob: Job? = null
-    private var syncRunning = false
-    private var resyncRequested = false
-    @Volatile
-    private var closed = false
 
     suspend fun handleMessage(event: QqC2cMessageEvent) {
         if (event.msgId.isBlank() || event.userOpenid.isBlank()) return
@@ -160,7 +144,44 @@ class QqBotProcessor(
         if (added.isNotEmpty()) {
             onLocalRepositoryChanged()
             val filenames = added.mapNotNull { it.record?.name }
-            logger.info("local_added", mapOf("package" to settings.defaultPackage, "count" to added.size))
+            val commitMsg = renderQqBotTemplate(
+                settings.commitMessage,
+                mapOf(
+                    "package" to settings.defaultPackage,
+                    "count" to added.size.toString(),
+                    "filename" to filenames.joinToString(","),
+                ),
+            ).trim().ifEmpty { DEFAULT_BOT_COMMIT_MESSAGE }
+
+            val commitResult = try {
+                commitAndSchedulePush(commitMsg)
+            } catch (error: Exception) {
+                val safeError = DiagnosticSanitizer.mostSpecificMessage(error, secrets)
+                logger.error("commit_failed", safeError, error, secrets)
+                onActivityError(safeError)
+                safeReply(
+                    event.userOpenid,
+                    event.msgId,
+                    settings.msgOnError,
+                    mapOf(
+                        "package" to settings.defaultPackage,
+                        "count" to added.size.toString(),
+                        "filename" to filenames.joinToString(","),
+                        "error" to safeError,
+                    ),
+                )
+                return
+            }
+
+            logger.info(
+                "local_added_and_committed",
+                mapOf(
+                    "package" to settings.defaultPackage,
+                    "count" to added.size,
+                    "committed" to commitResult.committed,
+                    "commit" to (commitResult.headShortHash ?: ""),
+                ),
+            )
             safeReply(
                 event.userOpenid,
                 event.msgId,
@@ -170,12 +191,8 @@ class QqBotProcessor(
                     "count" to added.size.toString(),
                     "duplicate_count" to duplicates.size.toString(),
                     "filename" to filenames.joinToString(","),
+                    "commit" to commitResult.headShortHash.orEmpty(),
                 ),
-            )
-            schedulePush(
-                packageName = settings.defaultPackage,
-                filenames = filenames,
-                replyTarget = ReplyTarget(event.userOpenid, event.msgId),
             )
         }
 
@@ -218,131 +235,6 @@ class QqBotProcessor(
         }
     }
 
-    /** 立即冲刷待推送批次（供测试与优雅停止使用）。 */
-    suspend fun flushNow() {
-        val jobToCancel = synchronized(batchLock) {
-            val current = debounceJob
-            debounceJob = null
-            current
-        }
-        jobToCancel?.cancel()
-        drainPendingBatches()
-    }
-
-    fun close() {
-        closed = true
-        synchronized(batchLock) {
-            debounceJob?.cancel()
-            debounceJob = null
-            pendingBatch = null
-        }
-    }
-
-    private fun schedulePush(packageName: String, filenames: List<String>, replyTarget: ReplyTarget) {
-        if (closed) return
-        val delayMillis = settings.pushDebounceSeconds * 1000L
-        synchronized(batchLock) {
-            val current = pendingBatch
-            if (current == null) {
-                pendingBatch = PendingPushBatch(
-                    packageName = packageName,
-                    filenames = filenames.toMutableList(),
-                    replyTarget = replyTarget,
-                )
-            } else {
-                current.filenames.addAll(filenames)
-                current.replyTarget = replyTarget
-            }
-            debounceJob?.cancel()
-            debounceJob = scope.launch(Dispatchers.IO) {
-                if (delayMillis > 0L) {
-                    delay(delayMillis)
-                }
-                drainPendingBatches()
-            }
-        }
-    }
-
-    private suspend fun drainPendingBatches() {
-        synchronized(batchLock) {
-            if (syncRunning) {
-                resyncRequested = true
-                return
-            }
-            if (pendingBatch == null) return
-            syncRunning = true
-        }
-
-        try {
-            while (true) {
-                val batch = synchronized(batchLock) {
-                    resyncRequested = false
-                    val next = pendingBatch
-                    pendingBatch = null
-                    next
-                } ?: break
-
-                val commitMsg = renderQqBotTemplate(
-                    settings.commitMessage,
-                    mapOf(
-                        "package" to batch.packageName,
-                        "count" to batch.filenames.size.toString(),
-                        "filename" to batch.filenames.joinToString(","),
-                    ),
-                ).trim().ifEmpty { DEFAULT_BOT_COMMIT_MESSAGE }
-
-                try {
-                    val result = syncRunner(commitMsg)
-                    onLocalRepositoryChanged()
-                    logger.info(
-                        "sync_pushed",
-                        mapOf(
-                            "package" to batch.packageName,
-                            "count" to batch.filenames.size,
-                            "pushed" to result.pushed,
-                            "commit" to (result.headShortHash ?: ""),
-                        ),
-                    )
-                    if (result.pushed || result.committed) {
-                        safeReply(
-                            batch.replyTarget.openid,
-                            batch.replyTarget.msgId,
-                            settings.msgOnPushed,
-                            mapOf(
-                                "package" to batch.packageName,
-                                "count" to batch.filenames.size.toString(),
-                                "filename" to batch.filenames.joinToString(","),
-                                "commit" to result.headShortHash.orEmpty(),
-                            ),
-                        )
-                    }
-                } catch (error: Exception) {
-                    val safeError = DiagnosticSanitizer.mostSpecificMessage(error, secrets)
-                    logger.error("sync_failed", safeError, error, secrets)
-                    onActivityError(safeError)
-                    // 断网等同步失败时交由 WorkManager 后台指数退避兜底，避免已落盘本机的表情长期滞留未推送
-                    runCatching { onSyncFailedForRetry() }
-                    safeReply(
-                        batch.replyTarget.openid,
-                        batch.replyTarget.msgId,
-                        settings.msgOnError,
-                        mapOf(
-                            "package" to batch.packageName,
-                            "count" to batch.filenames.size.toString(),
-                            "filename" to batch.filenames.joinToString(","),
-                            "error" to safeError,
-                        ),
-                    )
-                }
-
-                val hasMore = synchronized(batchLock) { pendingBatch != null || resyncRequested }
-                if (!hasMore) break
-            }
-        } finally {
-            synchronized(batchLock) { syncRunning = false }
-        }
-    }
-
     private fun safeReply(openid: String, msgId: String, template: String, vars: Map<String, String>) {
         val text = renderQqBotTemplate(template, vars).trim()
         if (text.isEmpty()) return
@@ -369,14 +261,6 @@ class QqBotProcessor(
         }
         false
     }
-
-    private data class ReplyTarget(val openid: String, val msgId: String)
-
-    private data class PendingPushBatch(
-        val packageName: String,
-        val filenames: MutableList<String>,
-        var replyTarget: ReplyTarget,
-    )
 
     companion object {
         private const val MAX_SEEN_MSG_IDS = 5000

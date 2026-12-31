@@ -35,8 +35,12 @@ class GitSyncWorker(
             }
             val generation = modificationStore?.let { awaitModificationGeneration(it) }
             if (modificationStore != null && generation == null) return@withContext Result.success()
-            GitSyncExecutor(applicationContext).run(runAttemptCount)
+            val result = GitSyncExecutor(applicationContext).run(runAttemptCount)
             if (generation != null) modificationStore?.markSynced(generation)
+            if (result.hasMoreLocalCommits && !ModificationSyncStore(applicationContext).load().hasPendingChanges) {
+                // 仅在尚无更高未同步代次排队时兜底续排，避免重置正在倒计时的 10 秒防抖窗口。
+                GitSyncScheduler.requestAfterModification(applicationContext)
+            }
             GitMaintenanceScheduler.requestAutomaticIfNeeded(applicationContext)
             Result.success()
         } catch (error: CancellationException) {
@@ -77,6 +81,22 @@ object GitSyncScheduler {
             ExistingWorkPolicy.KEEP,
             oneTimeRequest(),
         )
+    }
+
+    /**
+     * 统一修改提交入口（供 App 手动修改、QQ LSPosed 导入与内置 QQ 机器人共用）：
+     * 立刻在写入锁内完成本地 commit，有新提交时进入统一 10 秒尾沿防抖推送队列。
+     */
+    fun commitAndSchedulePush(
+        context: Context,
+        commitMessageOverride: String? = null,
+    ): GitCommitResult {
+        val appContext = context.applicationContext
+        val result = GitSyncExecutor(appContext).commitLocalChanges(commitMessageOverride)
+        if (result.committed) {
+            requestAfterModification(appContext)
+        }
+        return result
     }
 
     fun requestAfterModification(context: Context) {

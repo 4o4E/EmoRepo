@@ -1,6 +1,7 @@
 package top.e404.emorepo.qqbot
 
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.core.content.edit
 import top.e404.emorepo.protocol.ProtocolNames
 import top.e404.emorepo.security.KeystoreAesGcmStore
@@ -18,9 +19,7 @@ data class QqBotSettings(
     val defaultPackage: String = "",
     val allowedUserOpenids: String = "",
     val commitMessage: String = DEFAULT_BOT_COMMIT_MESSAGE,
-    val pushDebounceSeconds: Int = DEFAULT_BOT_DEBOUNCE_SECONDS,
     val msgOnAdded: String = DEFAULT_MSG_ON_ADDED,
-    val msgOnPushed: String = DEFAULT_MSG_ON_PUSHED,
     val msgOnDuplicate: String = DEFAULT_MSG_ON_DUPLICATE,
     val msgUnsupported: String = DEFAULT_MSG_UNSUPPORTED,
     val msgOnError: String = DEFAULT_MSG_ON_ERROR,
@@ -53,7 +52,6 @@ data class QqBotSettings(
         require(trimmedPack in existingPackNames) {
             "默认表情包「$trimmedPack」不存在于仓库中，请先在首页新建或重新选择"
         }
-        require(pushDebounceSeconds >= 0) { "防抖秒数不能小于 0" }
         val trimmedCommit = commitMessage.trim()
         require(trimmedCommit.isNotEmpty()) { "Git 提交说明不能为空" }
         return copy(
@@ -62,7 +60,6 @@ data class QqBotSettings(
             allowedUserOpenids = allowedUserOpenids.trim(),
             commitMessage = trimmedCommit,
             msgOnAdded = msgOnAdded.trim(),
-            msgOnPushed = msgOnPushed.trim(),
             msgOnDuplicate = msgOnDuplicate.trim(),
             msgUnsupported = msgUnsupported.trim(),
             msgOnError = msgOnError.trim(),
@@ -83,29 +80,54 @@ fun renderQqBotTemplate(template: String, values: Map<String, String>): String {
     }
 }
 
+/**
+ * 将旧版（msg_on_added + msg_on_pushed + 独立防抖秒数）配置直接更新为统一路径配置：
+ * - 若旧 msg_on_added 为空且旧 msg_on_pushed 非空，自动把旧文案搬到 msg_on_added；
+ * - 若两者都显式留空，尊重用户配置继续留空；
+ * - 清理废弃键，避免后续重复触发。
+ */
+internal fun resolveMigratedAddedMessage(
+    hasLegacyPushedKey: Boolean,
+    storedAdded: String?,
+    storedLegacyPushed: String?,
+): String {
+    val trimmedAdded = storedAdded?.trim()
+    val trimmedPushed = storedLegacyPushed?.trim()
+    if (!hasLegacyPushedKey) {
+        return trimmedAdded ?: DEFAULT_MSG_ON_ADDED
+    }
+    if (!trimmedAdded.isNullOrEmpty()) {
+        return trimmedAdded
+    }
+    if (!trimmedPushed.isNullOrEmpty()) {
+        return trimmedPushed
+    }
+    return ""
+}
+
 class QqBotSettingsStore(context: Context) {
     private val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
 
-    fun load(): QqBotSettings = QqBotSettings(
-        enabled = preferences.getBoolean(KEY_ENABLED, false),
-        keepAliveMode = preferences.getString(KEY_KEEP_ALIVE_MODE, null)
-            ?.let { raw -> runCatching { QqBotKeepAliveMode.valueOf(raw) }.getOrNull() }
-            ?: QqBotKeepAliveMode.ACCESSIBILITY_SERVICE,
-        autoStartOnBoot = preferences.getBoolean(KEY_AUTO_START_ON_BOOT, false),
-        appId = preferences.getString(KEY_APP_ID, "").orEmpty(),
-        defaultPackage = preferences.getString(KEY_DEFAULT_PACKAGE, "").orEmpty(),
-        allowedUserOpenids = preferences.getString(KEY_ALLOWED_OPENIDS, "").orEmpty(),
-        commitMessage = preferences.getString(KEY_COMMIT_MESSAGE, DEFAULT_BOT_COMMIT_MESSAGE)
-            ?: DEFAULT_BOT_COMMIT_MESSAGE,
-        pushDebounceSeconds = preferences.getInt(KEY_DEBOUNCE_SECONDS, DEFAULT_BOT_DEBOUNCE_SECONDS)
-            .coerceAtLeast(0),
-        msgOnAdded = readOptionalMessage(KEY_MSG_ON_ADDED, DEFAULT_MSG_ON_ADDED),
-        msgOnPushed = readOptionalMessage(KEY_MSG_ON_PUSHED, DEFAULT_MSG_ON_PUSHED),
-        msgOnDuplicate = readOptionalMessage(KEY_MSG_ON_DUPLICATE, DEFAULT_MSG_ON_DUPLICATE),
-        msgUnsupported = readOptionalMessage(KEY_MSG_UNSUPPORTED, DEFAULT_MSG_UNSUPPORTED),
-        msgOnError = readOptionalMessage(KEY_MSG_ON_ERROR, DEFAULT_MSG_ON_ERROR),
-        msgPairingSuccess = readOptionalMessage(KEY_MSG_PAIRING_SUCCESS, DEFAULT_MSG_PAIRING_SUCCESS),
-    )
+    fun load(): QqBotSettings {
+        migrateLegacyPreferencesIfNeeded(preferences)
+        return QqBotSettings(
+            enabled = preferences.getBoolean(KEY_ENABLED, false),
+            keepAliveMode = preferences.getString(KEY_KEEP_ALIVE_MODE, null)
+                ?.let { raw -> runCatching { QqBotKeepAliveMode.valueOf(raw) }.getOrNull() }
+                ?: QqBotKeepAliveMode.ACCESSIBILITY_SERVICE,
+            autoStartOnBoot = preferences.getBoolean(KEY_AUTO_START_ON_BOOT, false),
+            appId = preferences.getString(KEY_APP_ID, "").orEmpty(),
+            defaultPackage = preferences.getString(KEY_DEFAULT_PACKAGE, "").orEmpty(),
+            allowedUserOpenids = preferences.getString(KEY_ALLOWED_OPENIDS, "").orEmpty(),
+            commitMessage = preferences.getString(KEY_COMMIT_MESSAGE, DEFAULT_BOT_COMMIT_MESSAGE)
+                ?: DEFAULT_BOT_COMMIT_MESSAGE,
+            msgOnAdded = readOptionalMessage(KEY_MSG_ON_ADDED, DEFAULT_MSG_ON_ADDED),
+            msgOnDuplicate = readOptionalMessage(KEY_MSG_ON_DUPLICATE, DEFAULT_MSG_ON_DUPLICATE),
+            msgUnsupported = readOptionalMessage(KEY_MSG_UNSUPPORTED, DEFAULT_MSG_UNSUPPORTED),
+            msgOnError = readOptionalMessage(KEY_MSG_ON_ERROR, DEFAULT_MSG_ON_ERROR),
+            msgPairingSuccess = readOptionalMessage(KEY_MSG_PAIRING_SUCCESS, DEFAULT_MSG_PAIRING_SUCCESS),
+        )
+    }
 
     fun save(settings: QqBotSettings) {
         preferences.edit(commit = true) {
@@ -116,13 +138,13 @@ class QqBotSettingsStore(context: Context) {
             putString(KEY_DEFAULT_PACKAGE, settings.defaultPackage.trim())
             putString(KEY_ALLOWED_OPENIDS, settings.allowedUserOpenids.trim())
             putString(KEY_COMMIT_MESSAGE, settings.commitMessage.trim().ifEmpty { DEFAULT_BOT_COMMIT_MESSAGE })
-            putInt(KEY_DEBOUNCE_SECONDS, settings.pushDebounceSeconds.coerceAtLeast(0))
             putString(KEY_MSG_ON_ADDED, settings.msgOnAdded.trim())
-            putString(KEY_MSG_ON_PUSHED, settings.msgOnPushed.trim())
             putString(KEY_MSG_ON_DUPLICATE, settings.msgOnDuplicate.trim())
             putString(KEY_MSG_UNSUPPORTED, settings.msgUnsupported.trim())
             putString(KEY_MSG_ON_ERROR, settings.msgOnError.trim())
             putString(KEY_MSG_PAIRING_SUCCESS, settings.msgPairingSuccess.trim())
+            remove(KEY_LEGACY_DEBOUNCE_SECONDS)
+            remove(KEY_LEGACY_MSG_ON_PUSHED)
         }
     }
 
@@ -139,6 +161,26 @@ class QqBotSettingsStore(context: Context) {
     private fun readOptionalMessage(key: String, defaultValue: String): String =
         if (preferences.contains(key)) preferences.getString(key, "").orEmpty() else defaultValue
 
+    private fun migrateLegacyPreferencesIfNeeded(prefs: SharedPreferences) {
+        val hasLegacyPushed = prefs.contains(KEY_LEGACY_MSG_ON_PUSHED)
+        val hasLegacyDebounce = prefs.contains(KEY_LEGACY_DEBOUNCE_SECONDS)
+        if (!hasLegacyPushed && !hasLegacyDebounce) return
+        val migratedAdded = resolveMigratedAddedMessage(
+            hasLegacyPushedKey = hasLegacyPushed,
+            storedAdded = if (prefs.contains(KEY_MSG_ON_ADDED)) prefs.getString(KEY_MSG_ON_ADDED, "") else null,
+            storedLegacyPushed = if (hasLegacyPushed) prefs.getString(KEY_LEGACY_MSG_ON_PUSHED, "") else null,
+        )
+        prefs.edit(commit = true) {
+            if (hasLegacyPushed) {
+                putString(KEY_MSG_ON_ADDED, migratedAdded)
+                remove(KEY_LEGACY_MSG_ON_PUSHED)
+            }
+            if (hasLegacyDebounce) {
+                remove(KEY_LEGACY_DEBOUNCE_SECONDS)
+            }
+        }
+    }
+
     companion object {
         private const val PREFERENCES_NAME = "emorepo_qqbot_settings"
         private const val KEY_ENABLED = "enabled"
@@ -148,14 +190,14 @@ class QqBotSettingsStore(context: Context) {
         private const val KEY_DEFAULT_PACKAGE = "default_package"
         private const val KEY_ALLOWED_OPENIDS = "allowed_openids"
         private const val KEY_COMMIT_MESSAGE = "commit_message"
-        private const val KEY_DEBOUNCE_SECONDS = "debounce_seconds"
         private const val KEY_MSG_ON_ADDED = "msg_on_added"
-        private const val KEY_MSG_ON_PUSHED = "msg_on_pushed"
         private const val KEY_MSG_ON_DUPLICATE = "msg_on_duplicate"
         private const val KEY_MSG_UNSUPPORTED = "msg_unsupported"
         private const val KEY_MSG_ON_ERROR = "msg_on_error"
         private const val KEY_MSG_PAIRING_SUCCESS = "msg_pairing_success"
         private const val KEY_PAIRED_OPENID = "paired_openid"
+        private const val KEY_LEGACY_DEBOUNCE_SECONDS = "debounce_seconds"
+        private const val KEY_LEGACY_MSG_ON_PUSHED = "msg_on_pushed"
     }
 }
 
@@ -189,9 +231,7 @@ class KeystoreQqBotSecretStore(context: Context) {
 }
 
 const val DEFAULT_BOT_COMMIT_MESSAGE = "更新表情"
-const val DEFAULT_BOT_DEBOUNCE_SECONDS = 5
-const val DEFAULT_MSG_ON_ADDED = ""
-const val DEFAULT_MSG_ON_PUSHED = "已添加到<package>表情包中"
+const val DEFAULT_MSG_ON_ADDED = "已添加到<package>表情包中"
 const val DEFAULT_MSG_ON_DUPLICATE = "该表情已存在于<package>表情包中"
 const val DEFAULT_MSG_UNSUPPORTED = "暂不支持该消息或图片类型"
 const val DEFAULT_MSG_ON_ERROR = "添加失败：<error>"

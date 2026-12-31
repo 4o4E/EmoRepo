@@ -1,6 +1,11 @@
 package top.e404.emorepo.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
@@ -30,7 +35,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.navigation.NavHostController
@@ -95,11 +102,15 @@ private fun <T : Any> NavHostController.safeNavigate(route: T) {
 
 @Composable
 fun EmoRepoApp() {
+    val context = LocalContext.current
     val state = rememberEmoRepoState()
     val navController = rememberNavController()
     var activePreview by remember { mutableStateOf<ActivePreviewRequest?>(null) }
     var wideSelectedPack by rememberSaveable { mutableStateOf<String?>(null) }
     var wideSettingsDetail by rememberSaveable { mutableStateOf(SettingsDetailPane.QQ_INTEGRATION) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { }
 
     LifecycleResumeEffect(state) {
         state.onForeground()
@@ -108,6 +119,20 @@ fun EmoRepoApp() {
     if (state.setupRequired || state.postSetupGuidePending) {
         Surface(Modifier.fillMaxSize()) { OnboardingScreen(state) }
         return
+    }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            // 仅对老版本覆盖升级直接进主界面的用户直接申请一次；新装用户已在引导第 4 步处理。
+            if (!granted && !NotificationPermissionPromptPrefs.hasPrompted(context)) {
+                NotificationPermissionPromptPrefs.markPrompted(context)
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
     }
 
     val slideSpec = tween<androidx.compose.ui.unit.IntOffset>(

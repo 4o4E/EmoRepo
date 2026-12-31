@@ -80,10 +80,8 @@ private enum class QqBotAdvancedDialog {
     NONE,
     KEEP_ALIVE_MODE,
     ALLOWED_OPENIDS,
-    DEBOUNCE_SECONDS,
     COMMIT_MESSAGE,
     MSG_ON_ADDED,
-    MSG_ON_PUSHED,
     MSG_ON_DUPLICATE,
     MSG_UNSUPPORTED,
     MSG_ON_ERROR,
@@ -292,15 +290,10 @@ fun QqBotSettingsScreen(
                 } else {
                     "随无障碍服务"
                 }
-                val debounceLabel = if (settings.pushDebounceSeconds == 0) {
-                    "立即同步"
-                } else {
-                    "防抖 ${settings.pushDebounceSeconds}s"
-                }
                 SettingsNavigationRow(
                     icon = SettingsIcons.Tune,
                     title = "高级设置",
-                    subtitle = "$keepAliveLabel · $debounceLabel · 回复模板",
+                    subtitle = "$keepAliveLabel · 回复模板与授权",
                     onClick = onOpenAdvanced,
                 )
             }
@@ -489,17 +482,6 @@ fun QqBotAdvancedSettingsScreen(onBack: () -> Unit) {
                 )
                 SettingsGroupDivider()
                 SettingsNavigationRow(
-                    icon = SettingsIcons.Clock,
-                    title = "无感防抖秒数",
-                    subtitle = if (settings.pushDebounceSeconds == 0) {
-                        "立即同步"
-                    } else {
-                        "${settings.pushDebounceSeconds} 秒"
-                    },
-                    onClick = { activeDialog = QqBotAdvancedDialog.DEBOUNCE_SECONDS },
-                )
-                SettingsGroupDivider()
-                SettingsNavigationRow(
                     icon = SettingsIcons.Commit,
                     title = "Git 提交说明",
                     subtitle = settings.commitMessage.ifBlank { "更新表情" },
@@ -512,17 +494,10 @@ fun QqBotAdvancedSettingsScreen(onBack: () -> Unit) {
             SettingsGroup("消息回复模板") {
                 SettingsNavigationRow(
                     icon = SettingsIcons.Chat,
-                    title = "本地添加完成回复",
+                    title = "添加成功回复",
                     subtitle = templateSubtitle(settings.msgOnAdded),
                     tooltip = TEMPLATE_HELPER_TEXT,
                     onClick = { activeDialog = QqBotAdvancedDialog.MSG_ON_ADDED },
-                )
-                SettingsGroupDivider()
-                SettingsNavigationRow(
-                    icon = SettingsIcons.Chat,
-                    title = "Git Push 完成回复",
-                    subtitle = templateSubtitle(settings.msgOnPushed),
-                    onClick = { activeDialog = QqBotAdvancedDialog.MSG_ON_PUSHED },
                 )
                 SettingsGroupDivider()
                 SettingsNavigationRow(
@@ -586,20 +561,6 @@ fun QqBotAdvancedSettingsScreen(onBack: () -> Unit) {
             },
         )
 
-        QqBotAdvancedDialog.DEBOUNCE_SECONDS -> SettingsTextInputDialog(
-            title = "无感防抖秒数",
-            initialValue = settings.pushDebounceSeconds.toString(),
-            label = "秒（0 为立即同步）",
-            keyboardType = KeyboardType.Number,
-            digitsOnly = true,
-            validate = { raw -> if (raw.toIntOrNull() == null) "请输入非负整数" else null },
-            onDismiss = { activeDialog = QqBotAdvancedDialog.NONE },
-            onConfirm = { raw ->
-                activeDialog = QqBotAdvancedDialog.NONE
-                persist(settings.copy(pushDebounceSeconds = raw.toInt()))
-            },
-        )
-
         QqBotAdvancedDialog.COMMIT_MESSAGE -> SettingsTextInputDialog(
             title = "Git 提交说明",
             initialValue = settings.commitMessage,
@@ -613,7 +574,7 @@ fun QqBotAdvancedSettingsScreen(onBack: () -> Unit) {
         )
 
         QqBotAdvancedDialog.MSG_ON_ADDED -> SettingsTextInputDialog(
-            title = "本地添加完成回复",
+            title = "添加成功回复",
             initialValue = settings.msgOnAdded,
             label = "回复模板（留空跳过）",
             helperText = TEMPLATE_HELPER_TEXT,
@@ -621,18 +582,6 @@ fun QqBotAdvancedSettingsScreen(onBack: () -> Unit) {
             onConfirm = { raw ->
                 activeDialog = QqBotAdvancedDialog.NONE
                 persist(settings.copy(msgOnAdded = raw))
-            },
-        )
-
-        QqBotAdvancedDialog.MSG_ON_PUSHED -> SettingsTextInputDialog(
-            title = "Git Push 完成回复",
-            initialValue = settings.msgOnPushed,
-            label = "回复模板（留空跳过）",
-            helperText = TEMPLATE_HELPER_TEXT,
-            onDismiss = { activeDialog = QqBotAdvancedDialog.NONE },
-            onConfirm = { raw ->
-                activeDialog = QqBotAdvancedDialog.NONE
-                persist(settings.copy(msgOnPushed = raw))
             },
         )
 

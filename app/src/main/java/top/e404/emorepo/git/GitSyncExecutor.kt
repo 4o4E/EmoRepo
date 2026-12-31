@@ -25,6 +25,76 @@ class GitSyncExecutor(context: Context) {
     private val gitService: GitRepositoryService = JGitRepositoryService()
     private val repositoryDirectory = File(applicationContext.filesDir, "repository")
 
+    /**
+     * 立刻执行本地提交（仅持写入锁，不持同步锁），失败时记录错误并发出 Android 系统通知。
+     */
+    fun commitLocalChanges(commitMessageOverride: String? = null): GitCommitResult {
+        val runId = UUID.randomUUID().toString()
+        val started = System.nanoTime()
+        val loadedSettings = settingsStore.load()
+        val settings = commitMessageOverride
+            ?.trim()
+            ?.takeIf(String::isNotEmpty)
+            ?.let { loadedSettings.copy(commitMessage = it) }
+            ?: loadedSettings
+        require(settings.setupComplete && File(repositoryDirectory, ".git").isDirectory) {
+            "仓库尚未完成配置"
+        }
+        val secrets = emptyList<String>()
+        var currentStage = GitSyncStage.PRECHECK
+        val observer = GitSyncObserver { event ->
+            currentStage = event.stage
+            if (event.outcome == GitSyncStageOutcome.WARNING) {
+                DiagnosticLogger.warn(
+                    component = "git_commit",
+                    event = "stage_warning",
+                    message = event.stage.displayName,
+                    fields = mapOf("runId" to runId, "stage" to event.stage.name) + event.fields,
+                    error = event.error,
+                    secrets = secrets,
+                )
+            }
+        }
+        return try {
+            gitService.commitLocalChanges(repositoryDirectory, settings, observer).also { result ->
+                val totalMs = (System.nanoTime() - started) / 1_000_000L
+                DiagnosticLogger.info(
+                    component = "git_commit",
+                    event = if (result.committed) "commit_succeeded" else "commit_skipped",
+                    fields = mapOf(
+                        "runId" to runId,
+                        "committed" to result.committed,
+                        "commit" to (result.headShortHash ?: ""),
+                        "durationMillis" to totalMs,
+                    ),
+                )
+            }
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            val totalMs = (System.nanoTime() - started) / 1_000_000L
+            val message = "${currentStage.displayName}失败：" +
+                DiagnosticSanitizer.mostSpecificMessage(error, secrets)
+            val previous = settingsStore.loadSyncStatus()
+            settingsStore.saveSyncStatus(
+                previous.copy(phase = SyncPhase.ERROR, lastError = message),
+            )
+            SyncFailureNotifier.notifyFailure(applicationContext, "表情仓提交失败", message)
+            DiagnosticLogger.error(
+                component = "git_commit",
+                event = "commit_failed",
+                message = message,
+                fields = mapOf(
+                    "runId" to runId,
+                    "stage" to currentStage.name,
+                    "durationMillis" to totalMs,
+                ),
+                error = error,
+                secrets = secrets,
+            )
+            throw GitSyncException(message, error)
+        }
+    }
+
     fun run(attempt: Int = 0, commitMessageOverride: String? = null): GitSyncResult {
         val runId = UUID.randomUUID().toString()
         val started = System.nanoTime()
@@ -107,6 +177,7 @@ class GitSyncExecutor(context: Context) {
                         lastError = null,
                     ),
                 )
+                SyncFailureNotifier.clear(applicationContext)
                 DiagnosticLogger.info(
                     component = "git_sync",
                     event = "sync_succeeded",
@@ -114,6 +185,8 @@ class GitSyncExecutor(context: Context) {
                         "runId" to runId,
                         "attempt" to attempt,
                         "committed" to result.committed,
+                        "pushed" to result.pushed,
+                        "hasMoreLocalCommits" to result.hasMoreLocalCommits,
                         "warningCount" to result.warnings.size,
                         "durationMillis" to totalMs,
                     ),
@@ -142,6 +215,7 @@ class GitSyncExecutor(context: Context) {
             settingsStore.saveSyncStatus(
                 previous.copy(phase = SyncPhase.ERROR, lastError = message),
             )
+            SyncFailureNotifier.notifyFailure(applicationContext, "表情仓同步失败", message)
             DiagnosticLogger.error(
                 component = "git_sync",
                 event = "sync_failed",
