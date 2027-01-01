@@ -467,6 +467,7 @@ class EmoRepoContentProvider : ContentProvider() {
             EmoRepoIpcContract.COLUMN_PANEL_SCRUB_WIDTH_PERCENT,
             EmoRepoIpcContract.COLUMN_QQ_INPUT_SUGGESTION_ENABLED,
             EmoRepoIpcContract.COLUMN_SORT_BY_FREQUENCY,
+            EmoRepoIpcContract.COLUMN_QQ_NAMED_EMOTICON_PREVIEW_ENABLED,
         ),
         1,
     ).apply {
@@ -478,6 +479,7 @@ class EmoRepoContentProvider : ContentProvider() {
                 settings.qqPanelScrubWidthPercent,
                 if (settings.qqInputSuggestionEnabled) 1 else 0,
                 if (settings.effectiveSortByFrequency) 1 else 0,
+                if (settings.effectiveQqNamedEmoticonPreviewEnabled) 1 else 0,
             ),
         )
     }

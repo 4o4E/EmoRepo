@@ -516,6 +516,26 @@ class ProtocolV2AndUsageTest {
         assertNotNull(enabled)
     }
 
+    @Test
+    fun `named emoticon message previews require LSPosed and an enabled switch`() {
+        val default = AppSettings(
+            setupComplete = true,
+            remoteUrl = "https://example.com/repo.git",
+            authorName = "Tester",
+            authorEmail = "tester@example.com",
+            deviceId = "android-01020304",
+        )
+        assertFalse(default.effectiveQqNamedEmoticonPreviewEnabled)
+
+        val enabled = default.copy(qqNamedEmoticonPreviewEnabled = true)
+        assertTrue(enabled.effectiveQqNamedEmoticonPreviewEnabled)
+        for (mode in listOf(QqIntegrationMode.ACCESSIBILITY, QqIntegrationMode.DISABLED)) {
+            val otherMode = enabled.copy(qqIntegrationMode = mode)
+            assertFalse(otherMode.effectiveQqNamedEmoticonPreviewEnabled)
+            assertTrue(otherMode.qqNamedEmoticonPreviewEnabled)
+        }
+    }
+
     private fun minimalPng(seed: Int): ByteArray {
         val out = ByteArrayOutputStream()
         out.write(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A))

@@ -97,6 +97,7 @@ class SettingsStore(context: Context) {
             sortByFrequency = preferences.getBoolean(KEY_RECORD_USAGE_HISTORY, false) &&
                 preferences.getBoolean(KEY_SORT_BY_FREQUENCY, false),
             qqInputSuggestionEnabled = preferences.getBoolean(KEY_QQ_INPUT_SUGGESTION_ENABLED, false),
+            qqNamedEmoticonPreviewEnabled = preferences.getBoolean(KEY_QQ_NAMED_EMOTICON_PREVIEW_ENABLED, false),
         )
     }
 
@@ -127,6 +128,11 @@ class SettingsStore(context: Context) {
             putBoolean(KEY_SORT_BY_FREQUENCY, valid.effectiveSortByFrequency)
             putBoolean(KEY_QQ_INPUT_SUGGESTION_ENABLED, valid.qqInputSuggestionEnabled)
         }
+    }
+
+    /** 单独保存即时生效的开关，避免异步保存其他设置时覆盖它。 */
+    fun saveQqNamedEmoticonPreviewEnabled(enabled: Boolean) {
+        preferences.edit { putBoolean(KEY_QQ_NAMED_EMOTICON_PREVIEW_ENABLED, enabled) }
     }
 
     /** 仅用于本地无障碍或遥测开关即时切换，不要求已完成仓库配置。 */
@@ -231,6 +237,7 @@ class SettingsStore(context: Context) {
         private const val KEY_RECORD_USAGE_HISTORY = "record_usage_history"
         private const val KEY_SORT_BY_FREQUENCY = "sort_by_frequency"
         private const val KEY_QQ_INPUT_SUGGESTION_ENABLED = "qq_input_suggestion_enabled"
+        private const val KEY_QQ_NAMED_EMOTICON_PREVIEW_ENABLED = "qq_named_emoticon_preview_enabled"
         private const val KEY_TELEMETRY_INSTALL_ID = "telemetry_install_id"
         private const val KEY_FLOATING_BALL_SNAP_RIGHT = "floating_ball_snap_right"
         private const val KEY_FLOATING_BALL_VERTICAL_FRACTION = "floating_ball_vertical_fraction"

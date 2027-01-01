@@ -50,7 +50,11 @@ data class AppSettings(
     val recordUsageHistory: Boolean = false,
     val sortByFrequency: Boolean = false,
     val qqInputSuggestionEnabled: Boolean = false,
+    val qqNamedEmoticonPreviewEnabled: Boolean = false,
 ) {
+    val effectiveQqNamedEmoticonPreviewEnabled: Boolean
+        get() = qqIntegrationMode == QqIntegrationMode.LSPOSED && qqNamedEmoticonPreviewEnabled
+
     /** 实际生效的常用排序开关：仅在「记录使用明细」开启时允许启用。 */
     val effectiveSortByFrequency: Boolean
         get() = recordUsageHistory && sortByFrequency

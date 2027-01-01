@@ -17,13 +17,14 @@ internal object QqMessageSender {
         hostClassLoader: ClassLoader,
         contact: QqContact,
         file: File,
+        previewText: String?,
         callback: (SendResult) -> Unit,
     ) {
         runCatching {
             check(file.isFile && file.length() > 0L) { "待发送表情文件不存在" }
             val contactObject = createContact(hostClassLoader, contact)
             val element = createPictureElement(hostClassLoader, contact, file)
-            applyEmoticonPictureSubtype(element, contact.chatType)
+            applyEmoticonPictureOptions(element, contact.chatType, previewText)
             val service = kernelMessageService(hostClassLoader)
             val serverTime = serverTime(hostClassLoader)
             val uniqueId = service.javaClass.methods.firstOrNull { method ->
@@ -129,7 +130,7 @@ internal object QqMessageSender {
             }.invoke(msgService)
     }
 
-    private fun applyEmoticonPictureSubtype(element: Any, chatType: Int) {
+    private fun applyEmoticonPictureOptions(element: Any, chatType: Int, previewText: String?) {
         val picElement = requireNotNull(
             element.javaClass.methods.firstOrNull { method ->
                 method.name == "getPicElement" && method.parameterTypes.isEmpty()
@@ -149,6 +150,9 @@ internal object QqMessageSender {
             setter.invoke(picElement, target)
         }
         QqPanelIntegration.log("QQ 表情图片子类型：original=$original，final=$target")
+        applyEmoticonPictureSummary(picElement, previewText) { error ->
+            QqPanelIntegration.log("写入 QQ 表情消息预览失败，将使用默认预览", error)
+        }
     }
 
     private fun serverTime(classLoader: ClassLoader): Long {
@@ -225,6 +229,17 @@ internal object QqMessageSender {
     private const val IOPERATE_CALLBACK_CLASS =
         "com.tencent.qqnt.kernel.nativeinterface.IOperateCallback"
     private const val SEND_CALLBACK_TIMEOUT_MILLIS = 60_000L
+}
+
+internal fun applyEmoticonPictureSummary(
+    picElement: Any,
+    previewText: String?,
+    onFailure: (Throwable) -> Unit,
+) {
+    if (previewText == null) return
+    runCatching {
+        picElement.javaClass.getMethod("setSummary", String::class.java).invoke(picElement, previewText)
+    }.onFailure(onFailure)
 }
 
 internal fun emoticonPicSubtype(chatType: Int, originalSubtype: Int): Int = when {

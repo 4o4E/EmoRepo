@@ -116,8 +116,9 @@ internal class EmoRepoPanelDialog private constructor(
             sendWorker.execute {
                 runCatching { QqPanelFileCache.acquire(hostContext, item.packId, item.toQq()) }
                     .onSuccess { lease ->
+                        val previewText = QqPanelRepository.namedEmoticonPreview(hostContext, item.label)
                         mainHandler.post {
-                            QqMessageSender.send(hostClassLoader, contact, lease.file) { result ->
+                            QqMessageSender.send(hostClassLoader, contact, lease.file, previewText) { result ->
                                 try {
                                     if (result.successful) {
                                         usageWorker.execute {

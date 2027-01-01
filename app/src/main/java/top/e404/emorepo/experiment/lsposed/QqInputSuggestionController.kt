@@ -282,8 +282,9 @@ internal object QqInputSuggestionController {
                     ),
                 )
             }.onSuccess { lease ->
+                val previewText = QqPanelRepository.namedEmoticonPreview(hostContext, item.label)
                 mainHandler.post {
-                    QqMessageSender.send(hostClassLoader, contact, lease.file) { result ->
+                    QqMessageSender.send(hostClassLoader, contact, lease.file, previewText) { result ->
                         try {
                             if (result.successful) {
                                 worker.execute {

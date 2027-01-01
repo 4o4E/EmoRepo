@@ -39,14 +39,25 @@ internal object QqPanelRepository {
             val qqInputSuggestionEnabled = suggestionIndex >= 0 && cursor.getInt(suggestionIndex) != 0
             val sortIndex = cursor.getColumnIndex(EmoRepoIpcContract.COLUMN_SORT_BY_FREQUENCY)
             val sortByFrequency = sortIndex >= 0 && cursor.getInt(sortIndex) != 0
+            val previewIndex = cursor.getColumnIndex(EmoRepoIpcContract.COLUMN_QQ_NAMED_EMOTICON_PREVIEW_ENABLED)
             PanelConfiguration(
                 columns = columns,
                 qqIntegrationMode = mode,
                 scrubWidthPercent = scrubWidthPercent,
                 qqInputSuggestionEnabled = qqInputSuggestionEnabled,
                 sortByFrequency = sortByFrequency,
+                namedEmoticonPreviewEnabled = previewIndex >= 0 && cursor.getInt(previewIndex) != 0,
             )
         }
+    }
+
+    /** 在发送线程读取开关，及时应用从 App 关闭的设置，避免使用面板打开时的配置。 */
+    fun namedEmoticonPreview(context: Context, label: String?): String? {
+        if (label.isNullOrBlank()) return null
+        val config = runCatching { configuration(context) }
+            .onFailure { QqPanelIntegration.log("读取 QQ 表情消息预览设置失败", it) }
+            .getOrNull()
+        return label.takeIf { config?.namedEmoticonPreviewEnabled == true }
     }
 
     fun revision(context: Context): Long {
@@ -206,4 +217,5 @@ internal data class PanelConfiguration(
     val scrubWidthPercent: Int = 80,
     val qqInputSuggestionEnabled: Boolean = false,
     val sortByFrequency: Boolean = false,
+    val namedEmoticonPreviewEnabled: Boolean = false,
 )

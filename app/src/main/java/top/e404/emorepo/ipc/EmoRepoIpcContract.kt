@@ -70,6 +70,7 @@ object EmoRepoIpcContract {
     const val COLUMN_PANEL_SCRUB_WIDTH_PERCENT = "panel_scrub_width_percent"
     const val COLUMN_QQ_INTEGRATION_MODE = "qq_integration_mode"
     const val COLUMN_QQ_INPUT_SUGGESTION_ENABLED = "qq_input_suggestion_enabled"
+    const val COLUMN_QQ_NAMED_EMOTICON_PREVIEW_ENABLED = "qq_named_emoticon_preview_enabled"
     const val COLUMN_SORT_BY_FREQUENCY = "sort_by_frequency"
     const val COLUMN_WRITABLE = "writable"
     const val COLUMN_COLLAPSED = "collapsed"

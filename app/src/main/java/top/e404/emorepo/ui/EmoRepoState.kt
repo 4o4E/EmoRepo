@@ -462,6 +462,12 @@ class EmoRepoState(
         }
     }
 
+    fun updateQqNamedEmoticonPreviewEnabled(enabled: Boolean) {
+        if (settings.qqNamedEmoticonPreviewEnabled == enabled) return
+        settingsStore.saveQqNamedEmoticonPreviewEnabled(enabled)
+        settings = settings.copy(qqNamedEmoticonPreviewEnabled = enabled)
+    }
+
     fun updateEmoticonLabel(
         packName: String,
         md5: String,

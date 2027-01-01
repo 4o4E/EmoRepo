@@ -46,6 +46,7 @@ fun QqIntegrationSettingsScreen(
     var showTriggerDialog by remember { mutableStateOf(false) }
 
     val accessibilityMode = settings.qqIntegrationMode == QqIntegrationMode.ACCESSIBILITY
+    val lsposedMode = settings.qqIntegrationMode == QqIntegrationMode.LSPOSED
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -61,6 +62,15 @@ fun QqIntegrationSettingsScreen(
                     title = "接入模式",
                     subtitle = qqModeLabel(settings.qqIntegrationMode),
                     onClick = { showModeDialog = true },
+                )
+                SettingsGroupDivider()
+                SettingsSwitchRow(
+                    icon = SettingsIcons.Chat,
+                    title = "表情名用作消息预览",
+                    subtitle = if (lsposedMode) "在 QQ 会话列表显示发出的表情名" else "仅 LSPosed 模式可用",
+                    checked = settings.effectiveQqNamedEmoticonPreviewEnabled,
+                    enabled = lsposedMode,
+                    onCheckedChange = state::updateQqNamedEmoticonPreviewEnabled,
                 )
                 SettingsGroupDivider()
                 SettingsNavigationRow(
