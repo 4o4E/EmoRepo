@@ -270,11 +270,15 @@ fun EmoRepoApp() {
                                             onBack = closeSettings,
                                             onOpenQqIntegration = { navController.safeNavigate(QqIntegrationRoute) },
                                             onOpenWechatIntegration = { navController.safeNavigate(WechatIntegrationRoute) },
-                                            onOpenQqBotSettings = { navController.safeNavigate(QqBotSettingsRoute) },
                                         )
                                     } else {
-                                        BackHandler(enabled = pagerState.settledPage == SETTINGS_PAGE && wideSettingsDetail == SettingsDetailPane.QQ_BOT_ADVANCED) {
-                                            wideSettingsDetail = SettingsDetailPane.QQ_BOT
+                                        val parentDetail = when (wideSettingsDetail) {
+                                            SettingsDetailPane.QQ_BOT -> SettingsDetailPane.QQ_INTEGRATION
+                                            SettingsDetailPane.QQ_BOT_ADVANCED -> SettingsDetailPane.QQ_BOT
+                                            else -> null
+                                        }
+                                        BackHandler(enabled = pagerState.settledPage == SETTINGS_PAGE && parentDetail != null) {
+                                            parentDetail?.let { wideSettingsDetail = it }
                                         }
                                         Row(Modifier.fillMaxSize()) {
                                             Box(Modifier.width(settingsLeftPaneWidth).fillMaxHeight()) {
@@ -288,9 +292,6 @@ fun EmoRepoApp() {
                                                     onOpenWechatIntegration = {
                                                         wideSettingsDetail = SettingsDetailPane.WECHAT_INTEGRATION
                                                     },
-                                                    onOpenQqBotSettings = {
-                                                        wideSettingsDetail = SettingsDetailPane.QQ_BOT
-                                                    },
                                                 )
                                             }
                                             VerticalDivider(
@@ -303,6 +304,9 @@ fun EmoRepoApp() {
                                                         state = state,
                                                         showBackButton = false,
                                                         onBack = {},
+                                                        onOpenQqBotSettings = {
+                                                            wideSettingsDetail = SettingsDetailPane.QQ_BOT
+                                                        },
                                                     )
                                                     SettingsDetailPane.WECHAT_INTEGRATION -> WechatIntegrationSettingsScreen(
                                                         state = state,
@@ -311,8 +315,7 @@ fun EmoRepoApp() {
                                                     )
                                                     SettingsDetailPane.QQ_BOT -> QqBotSettingsScreen(
                                                         state = state,
-                                                        showBackButton = false,
-                                                        onBack = {},
+                                                        onBack = { wideSettingsDetail = SettingsDetailPane.QQ_INTEGRATION },
                                                         onOpenAdvanced = {
                                                             wideSettingsDetail = SettingsDetailPane.QQ_BOT_ADVANCED
                                                         },
@@ -351,6 +354,7 @@ fun EmoRepoApp() {
                             QqIntegrationSettingsScreen(
                                 state = state,
                                 onBack = { navController.safePopBack() },
+                                onOpenQqBotSettings = { navController.safeNavigate(QqBotSettingsRoute) },
                             )
                         }
                     }

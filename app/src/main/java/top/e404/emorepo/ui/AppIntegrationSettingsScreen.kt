@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,15 +33,22 @@ import top.e404.emorepo.config.WECHAT_PACKAGE_NAME
 import top.e404.emorepo.config.WechatIntegrationMode
 import top.e404.emorepo.overlay.EmoRepoAccessibilityService
 import top.e404.emorepo.overlay.EmoRepoQuickTileService
+import top.e404.emorepo.qqbot.QqBotKeepAliveMode
+import top.e404.emorepo.qqbot.QqBotRuntime
+import top.e404.emorepo.qqbot.QqBotRuntimePhase
+import top.e404.emorepo.qqbot.QqBotSettingsStore
 
 @Composable
 fun QqIntegrationSettingsScreen(
     state: EmoRepoState,
     onBack: () -> Unit,
+    onOpenQqBotSettings: () -> Unit,
     showBackButton: Boolean = true,
 ) {
     val context = LocalContext.current
     val settings = state.settings
+    val qqBotRuntimeState by QqBotRuntime.state.collectAsState()
+    val qqBotEnabled = remember(qqBotRuntimeState) { QqBotSettingsStore(context).load().enabled }
     val accessibilityRunning = rememberAccessibilityRunningState(context)
     var showModeDialog by remember { mutableStateOf(false) }
     var showTriggerDialog by remember { mutableStateOf(false) }
@@ -53,7 +61,7 @@ fun QqIntegrationSettingsScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item { SettingsTopBar(title = "QQ 接入", onBack = onBack, showBack = showBackButton) }
+        item { SettingsTopBar(title = "QQ", onBack = onBack, showBack = showBackButton) }
 
         item {
             SettingsGroup("接入方式") {
@@ -62,15 +70,6 @@ fun QqIntegrationSettingsScreen(
                     title = "接入模式",
                     subtitle = qqModeLabel(settings.qqIntegrationMode),
                     onClick = { showModeDialog = true },
-                )
-                SettingsGroupDivider()
-                SettingsSwitchRow(
-                    icon = SettingsIcons.Chat,
-                    title = "表情名用作消息预览",
-                    subtitle = if (lsposedMode) "在 QQ 会话列表显示发出的表情名" else "仅 LSPosed 模式可用",
-                    checked = settings.effectiveQqNamedEmoticonPreviewEnabled,
-                    enabled = lsposedMode,
-                    onCheckedChange = state::updateQqNamedEmoticonPreviewEnabled,
                 )
                 SettingsGroupDivider()
                 SettingsNavigationRow(
@@ -98,6 +97,64 @@ fun QqIntegrationSettingsScreen(
                     onCheckedChange = { checked ->
                         state.updateStaticToGifSettings(checked, settings.wechatAccessibilityStaticToGif)
                     },
+                )
+            }
+        }
+
+        item {
+            SettingsGroup("聊天功能") {
+                val qqActive = settings.qqIntegrationMode != QqIntegrationMode.DISABLED
+                SettingsSwitchRow(
+                    icon = SettingsIcons.AutoAwesome,
+                    title = "QQ 输入联想表情",
+                    subtitle = if (qqActive) {
+                        "在 QQ 聊天框输入表情名或首字母，长按候选可预览"
+                    } else {
+                        "开启 QQ LSPosed 或无障碍接入后生效"
+                    },
+                    checked = settings.qqInputSuggestionEnabled,
+                    enabled = qqActive,
+                    onCheckedChange = state::updateQqInputSuggestionEnabled,
+                )
+                SettingsGroupDivider()
+                SettingsSwitchRow(
+                    icon = SettingsIcons.Chat,
+                    title = "表情名用作消息预览",
+                    subtitle = if (lsposedMode) "在 QQ 会话列表显示发出的表情名" else "仅 LSPosed 模式可用",
+                    checked = settings.effectiveQqNamedEmoticonPreviewEnabled,
+                    enabled = lsposedMode,
+                    onCheckedChange = state::updateQqNamedEmoticonPreviewEnabled,
+                )
+            }
+        }
+
+        item {
+            SettingsGroup("表情收录") {
+                val botStatus = when {
+                    !qqBotEnabled -> "已关闭"
+                    qqBotRuntimeState.phase == QqBotRuntimePhase.RUNNING -> buildString {
+                        append("运行中")
+                        qqBotRuntimeState.botUsername?.let { append("（$it）") }
+                        append(
+                            if (qqBotRuntimeState.activeHost == QqBotKeepAliveMode.FOREGROUND_SERVICE) {
+                                " · 前台服务"
+                            } else {
+                                " · 随无障碍"
+                            },
+                        )
+                    }
+                    qqBotRuntimeState.phase == QqBotRuntimePhase.WAITING_ACCESSIBILITY -> "等待无障碍服务"
+                    qqBotRuntimeState.phase == QqBotRuntimePhase.CONNECTING -> "正在连接"
+                    qqBotRuntimeState.phase == QqBotRuntimePhase.ERROR ->
+                        qqBotRuntimeState.lastError ?: "连接异常"
+                    else -> "已开启"
+                }
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Bot,
+                    title = "QQ 官方机器人收录",
+                    subtitle = botStatus,
+                    subtitleIsError = qqBotEnabled && qqBotRuntimeState.phase == QqBotRuntimePhase.ERROR,
+                    onClick = onOpenQqBotSettings,
                 )
             }
         }
@@ -209,7 +266,7 @@ fun WechatIntegrationSettingsScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item { SettingsTopBar(title = "微信接入", onBack = onBack, showBack = showBackButton) }
+        item { SettingsTopBar(title = "微信", onBack = onBack, showBack = showBackButton) }
 
         item {
             SettingsGroup("接入方式") {

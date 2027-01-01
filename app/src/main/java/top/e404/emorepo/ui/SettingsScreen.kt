@@ -18,7 +18,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,10 +48,6 @@ import top.e404.emorepo.config.WechatIntegrationMode
 import top.e404.emorepo.config.validateFloatingBallLabel
 import top.e404.emorepo.config.validated
 import top.e404.emorepo.diagnostics.TelemetryReporter
-import top.e404.emorepo.qqbot.QqBotKeepAliveMode
-import top.e404.emorepo.qqbot.QqBotRuntime
-import top.e404.emorepo.qqbot.QqBotRuntimePhase
-import top.e404.emorepo.qqbot.QqBotSettingsStore
 import top.e404.emorepo.security.KeystoreTokenStore
 import top.e404.emorepo.update.AppUpdatePhase
 
@@ -84,13 +79,10 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onOpenQqIntegration: () -> Unit,
     onOpenWechatIntegration: () -> Unit,
-    onOpenQqBotSettings: () -> Unit,
     selectedDetail: SettingsDetailPane? = null,
 ) {
     val context = LocalContext.current
     val tokenStore = remember(context) { KeystoreTokenStore(context) }
-    val qqBotRuntimeState by QqBotRuntime.state.collectAsState()
-    val qqBotEnabled = remember(qqBotRuntimeState) { QqBotSettingsStore(context).load().enabled }
     val current = state.settings
     var hasToken by remember { mutableStateOf(tokenStore.hasToken()) }
     var activeDialog by remember { mutableStateOf(ActiveSettingsDialog.NONE) }
@@ -287,47 +279,7 @@ fun SettingsScreen(
         }
 
         item {
-            SettingsGroup("表情面板与接入") {
-                val qqSummary = if (current.qqIntegrationMode == QqIntegrationMode.ACCESSIBILITY) {
-                    "${qqModeLabel(current.qqIntegrationMode)} · ${triggerModeLabel(current.qqOverlayTriggerMode)}"
-                } else {
-                    qqModeLabel(current.qqIntegrationMode)
-                }
-                SettingsNavigationRow(
-                    icon = SettingsIcons.Chat,
-                    title = "QQ 接入",
-                    subtitle = qqSummary,
-                    selected = selectedDetail == SettingsDetailPane.QQ_INTEGRATION,
-                    onClick = onOpenQqIntegration,
-                )
-                SettingsGroupDivider()
-                val qqActive = current.qqIntegrationMode != QqIntegrationMode.DISABLED
-                SettingsSwitchRow(
-                    icon = SettingsIcons.AutoAwesome,
-                    title = "QQ 输入联想表情",
-                    subtitle = if (qqActive) {
-                        "在 QQ 聊天框输入表情名或首字母，长按候选可预览"
-                    } else {
-                        "开启 QQ LSPosed 或无障碍接入后生效"
-                    },
-                    checked = current.qqInputSuggestionEnabled,
-                    enabled = qqActive,
-                    onCheckedChange = state::updateQqInputSuggestionEnabled,
-                )
-                SettingsGroupDivider()
-                val wechatSummary = if (current.wechatIntegrationMode == WechatIntegrationMode.ACCESSIBILITY) {
-                    "${wechatModeLabel(current.wechatIntegrationMode)} · ${triggerModeLabel(current.wechatOverlayTriggerMode)}"
-                } else {
-                    wechatModeLabel(current.wechatIntegrationMode)
-                }
-                SettingsNavigationRow(
-                    icon = SettingsIcons.Chat,
-                    title = "微信接入",
-                    subtitle = wechatSummary,
-                    selected = selectedDetail == SettingsDetailPane.WECHAT_INTEGRATION,
-                    onClick = onOpenWechatIntegration,
-                )
-                SettingsGroupDivider()
+            SettingsGroup("面板设置") {
                 SettingsSliderRow(
                     icon = SettingsIcons.Grid,
                     title = "表情包列表列数",
@@ -373,34 +325,34 @@ fun SettingsScreen(
         }
 
         item {
-            SettingsGroup("扩展") {
-                val botStatus = when {
-                    !qqBotEnabled -> "已关闭"
-                    qqBotRuntimeState.phase == QqBotRuntimePhase.RUNNING -> buildString {
-                        append("运行中")
-                        qqBotRuntimeState.botUsername?.let { append("（$it）") }
-                        append(
-                            if (qqBotRuntimeState.activeHost == QqBotKeepAliveMode.FOREGROUND_SERVICE) {
-                                " · 前台服务"
-                            } else {
-                                " · 随无障碍"
-                            },
-                        )
-                    }
-                    qqBotRuntimeState.phase == QqBotRuntimePhase.WAITING_ACCESSIBILITY -> "等待无障碍服务"
-                    qqBotRuntimeState.phase == QqBotRuntimePhase.CONNECTING -> "正在连接"
-                    qqBotRuntimeState.phase == QqBotRuntimePhase.ERROR ->
-                        qqBotRuntimeState.lastError ?: "连接异常"
-                    else -> "已开启"
+            SettingsGroup("平台") {
+                val qqSummary = if (current.qqIntegrationMode == QqIntegrationMode.ACCESSIBILITY) {
+                    "${qqModeLabel(current.qqIntegrationMode)} · ${triggerModeLabel(current.qqOverlayTriggerMode)}"
+                } else {
+                    qqModeLabel(current.qqIntegrationMode)
                 }
                 SettingsNavigationRow(
-                    icon = SettingsIcons.Bot,
-                    title = "QQ 官方机器人收录",
-                    subtitle = botStatus,
-                    subtitleIsError = qqBotEnabled && qqBotRuntimeState.phase == QqBotRuntimePhase.ERROR,
-                    selected = selectedDetail == SettingsDetailPane.QQ_BOT ||
-                        selectedDetail == SettingsDetailPane.QQ_BOT_ADVANCED,
-                    onClick = onOpenQqBotSettings,
+                    icon = SettingsIcons.Chat,
+                    title = "QQ",
+                    subtitle = qqSummary,
+                    selected = when (selectedDetail) {
+                        SettingsDetailPane.QQ_INTEGRATION, SettingsDetailPane.QQ_BOT, SettingsDetailPane.QQ_BOT_ADVANCED -> true
+                        else -> false
+                    },
+                    onClick = onOpenQqIntegration,
+                )
+                SettingsGroupDivider()
+                val wechatSummary = if (current.wechatIntegrationMode == WechatIntegrationMode.ACCESSIBILITY) {
+                    "${wechatModeLabel(current.wechatIntegrationMode)} · ${triggerModeLabel(current.wechatOverlayTriggerMode)}"
+                } else {
+                    wechatModeLabel(current.wechatIntegrationMode)
+                }
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Chat,
+                    title = "微信",
+                    subtitle = wechatSummary,
+                    selected = selectedDetail == SettingsDetailPane.WECHAT_INTEGRATION,
+                    onClick = onOpenWechatIntegration,
                 )
             }
         }
