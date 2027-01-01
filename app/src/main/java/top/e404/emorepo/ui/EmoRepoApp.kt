@@ -18,11 +18,16 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerState
@@ -159,7 +164,13 @@ fun EmoRepoApp() {
 
     Surface(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize()) {
-            BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
+            // 预览内命名弹出的键盘不参与底层布局，避免网格重排打断 GIF 或改变关闭动画的落点。
+            val contentInsets = if (activePreview == null) {
+                WindowInsets.safeDrawing
+            } else {
+                WindowInsets.systemBars.union(WindowInsets.displayCutout)
+            }
+            BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(contentInsets)) {
                 val isWideScreen = maxWidth >= WIDE_SCREEN_BREAKPOINT
                 val homeLeftPaneWidth = (maxWidth * 0.38f).coerceIn(300.dp, 420.dp)
                 val settingsLeftPaneWidth = (maxWidth * 0.44f).coerceIn(340.dp, 460.dp)
