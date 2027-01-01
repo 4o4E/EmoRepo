@@ -480,7 +480,7 @@ class EmoRepoState(
             operation = {
                 val updatedPack = updateLabel(packName, md5, rawLabel)
                 val updatedLabel = updatedPack.records.firstOrNull { it.md5 == md5 }?.label
-                RepositoryChange(if (updatedLabel == null) "已清除表情名称" else "已命名为「$updatedLabel」")
+                RepositoryChange(if (updatedLabel == null) "已清除表情名称" else "已重命名")
             },
             onSuccess = {
                 context.contentResolver.notifyChange(EmoRepoIpcContract.REVISION_URI, null)

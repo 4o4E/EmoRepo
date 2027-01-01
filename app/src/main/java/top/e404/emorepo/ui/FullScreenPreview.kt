@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -41,6 +42,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -54,6 +56,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -64,7 +67,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
+import me.saket.telephoto.zoomable.ZoomableState
 import me.saket.telephoto.zoomable.rememberZoomableState
 import me.saket.telephoto.zoomable.zoomable
 import top.e404.emorepo.protocol.index.EmoticonRecord
@@ -96,7 +101,7 @@ fun FullScreenPreview(
 
     var actionRecord by remember { mutableStateOf<EmoticonRecord?>(null) }
     val labelDrafts = remember { EmoticonLabelDrafts() }
-    var editingLabel by remember { mutableStateOf(false) }
+    var focusedLabelMd5 by remember { mutableStateOf<String?>(null) }
     var exportRecord by remember { mutableStateOf<EmoticonRecord?>(null) }
     var closeRequested by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
@@ -147,7 +152,7 @@ fun FullScreenPreview(
 
     /** 编辑名称时先退出编辑并触发保存，未编辑时才关闭预览。 */
     fun leaveEditingOrClose() {
-        if (editingLabel) focusManager.clearFocus() else requestClose()
+        if (focusedLabelMd5 != null) focusManager.clearFocus() else requestClose()
     }
 
     fun openActions(record: EmoticonRecord) {
@@ -164,11 +169,13 @@ fun FullScreenPreview(
     }
     val rawActiveRecord = records[pagerState.currentPage]
     val activeRecord = liveRecordsByMd5[rawActiveRecord.md5] ?: rawActiveRecord
+    var activeImageSize by remember(activeRecord.md5) { mutableStateOf(IntSize.Zero) }
+    var activeZoomState by remember(activeRecord.md5) { mutableStateOf<ZoomableState?>(null) }
     val sourceRect = remember(activeRecord.md5, containerSize, closing) {
         sourceBoundsInRoot(activeRecord.md5)?.takeIf { it.width > 0f && it.height > 0f }
     }
 
-    val edgePadPx = with(density) { 12.dp.toPx() }
+    val edgePadPx = with(density) { 12.dp.roundToPx() }
     val targetSquare = (minOf(containerSize.width, containerSize.height) - edgePadPx * 2f)
         .coerceAtLeast(1f)
     val centerX = containerSize.width / 2f
@@ -219,6 +226,14 @@ fun FullScreenPreview(
                 val rawRecord = records[page]
                 val record = liveRecordsByMd5[rawRecord.md5] ?: rawRecord
                 val zoomableState = rememberZoomableState()
+                var imageSize by remember(record.md5) { mutableStateOf(IntSize.Zero) }
+                if (page == pagerState.currentPage) {
+                    val decodedImageSize = imageSize
+                    SideEffect {
+                        activeImageSize = decodedImageSize
+                        activeZoomState = zoomableState
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -238,6 +253,7 @@ fun FullScreenPreview(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(12.dp),
+                        onImageSizeChanged = { imageSize = it },
                     )
                 }
             }
@@ -259,28 +275,16 @@ fun FullScreenPreview(
                     modifier = Modifier.size(24.dp),
                 )
             }
-            Column(
+            Text(
+                text = "${pagerState.currentPage + 1} / ${records.size}",
+                color = Color.White,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .weight(1f)
                     .padding(start = 8.dp),
-            ) {
-                Text(
-                    text = "${pagerState.currentPage + 1} / ${records.size}",
-                    color = Color.White,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                activeRecord.label?.takeIf(String::isNotBlank)?.let { labelText ->
-                    Text(
-                        text = labelText,
-                        color = Color.White.copy(alpha = 0.85f),
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
+            )
             IconButton(onClick = { openActions(activeRecord) }) {
                 Icon(
                     imageVector = SettingsIcons.MoreVert,
@@ -311,14 +315,45 @@ fun FullScreenPreview(
                 saving = labelDrafts.isSaving(md5),
                 enabled = !closeRequested,
                 onTextChange = { labelDrafts.edit(md5, label, it) },
-                onEditingChange = { editingLabel = it },
+                onEditingChange = { focused ->
+                    if (focused) focusedLabelMd5 = md5
+                    else if (focusedLabelMd5 == md5) focusedLabelMd5 = null
+                },
                 onFocusLost = { saveLabel() },
                 onSubmit = { if (saveLabel()) focusManager.clearFocus() },
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
+                    .align(Alignment.TopCenter)
+                    .fillMaxHeight()
                     .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
-                    .padding(vertical = 16.dp)
                     .fillMaxWidth(LABEL_BAR_WIDTH_FRACTION)
+                    .layout { measurable, constraints ->
+                        val labelContent = measurable.measure(constraints.copy(minHeight = 0))
+                        val gap = 8.dp.roundToPx()
+                        val bottomMargin = 16.dp.roundToPx()
+                        layout(labelContent.width, constraints.maxHeight) {
+                            val imageBottom = fittedPreviewImageBottom(containerSize, activeImageSize, edgePadPx)
+                                ?.let { fittedBottom ->
+                                    val zoom = activeZoomState?.contentTransformation
+                                    val zoomedBottom = if (zoom != null && zoom.isSpecified) {
+                                        val pivot = zoom.transformOrigin.pivotFractionY * containerSize.height
+                                        pivot + (fittedBottom - pivot) * zoom.scale.scaleY + zoom.offset.y
+                                    } else {
+                                        fittedBottom
+                                    }
+                                    ((zoomedBottom - centerY) * contentScale + centerY + contentTy).roundToInt()
+                                }
+                            labelContent.placeRelative(
+                                x = 0,
+                                y = previewLabelTop(
+                                    availableHeight = constraints.maxHeight,
+                                    labelHeight = labelContent.height,
+                                    imageBottom = imageBottom,
+                                    gap = gap,
+                                    bottomMargin = bottomMargin,
+                                ),
+                            )
+                        }
+                    }
                     .graphicsLayer { alpha = topBarAlpha },
             )
         }
@@ -350,6 +385,29 @@ fun FullScreenPreview(
             }
         }
     }
+}
+
+/** `ContentScale.Fit` 在居中预览中实际画出图片的下边缘。 */
+internal fun fittedPreviewImageBottom(viewport: IntSize, image: IntSize, padding: Int): Float? {
+    if (image.width <= 0 || image.height <= 0 || viewport.width <= padding * 2 || viewport.height <= padding * 2) {
+        return null
+    }
+    val fitScale = minOf(
+        (viewport.width - padding * 2).toFloat() / image.width,
+        (viewport.height - padding * 2).toFloat() / image.height,
+    )
+    return (viewport.height + image.height * fitScale) / 2f
+}
+
+internal fun previewLabelTop(
+    availableHeight: Int,
+    labelHeight: Int,
+    imageBottom: Int?,
+    gap: Int,
+    bottomMargin: Int,
+): Int {
+    val bottomPosition = (availableHeight - labelHeight - bottomMargin).coerceAtLeast(0)
+    return imageBottom?.plus(gap)?.takeIf { it in 0..bottomPosition } ?: bottomPosition
 }
 
 /** 缩短双击等待窗口，兼顾双击缩放与极速单击关闭。 */

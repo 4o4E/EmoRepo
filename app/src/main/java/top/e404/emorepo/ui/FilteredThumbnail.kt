@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -28,6 +29,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntSize
 import androidx.core.graphics.scale
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -83,6 +85,7 @@ fun EmoticonPreview(
     contentDescription: String?,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Fit,
+    onImageSizeChanged: ((IntSize) -> Unit)? = null,
 ) {
     if (ext.equals("gif", ignoreCase = true)) {
         AnimatedGifPreview(
@@ -92,6 +95,7 @@ fun EmoticonPreview(
             contentDescription = contentDescription,
             modifier = modifier,
             contentScale = contentScale,
+            onImageSizeChanged = onImageSizeChanged,
         )
     } else {
         FilteredThumbnail(
@@ -101,6 +105,7 @@ fun EmoticonPreview(
             contentDescription = contentDescription,
             modifier = modifier,
             contentScale = contentScale,
+            onImageSizeChanged = onImageSizeChanged,
         )
     }
 }
@@ -113,6 +118,7 @@ fun FilteredThumbnail(
     contentDescription: String?,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Fit,
+    onImageSizeChanged: ((IntSize) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val cacheDirectory = remember(context.cacheDir) {
@@ -144,6 +150,9 @@ fun FilteredThumbnail(
         contentAlignment = Alignment.Center,
     ) {
         image?.let { bitmap ->
+            if (onImageSizeChanged != null) {
+                SideEffect { onImageSizeChanged(IntSize(bitmap.width, bitmap.height)) }
+            }
             Image(
                 painter = BitmapPainter(bitmap, filterQuality = FilterQuality.High),
                 contentDescription = contentDescription,
@@ -162,6 +171,7 @@ private fun AnimatedGifPreview(
     contentDescription: String?,
     modifier: Modifier,
     contentScale: ContentScale,
+    onImageSizeChanged: ((IntSize) -> Unit)?,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -217,9 +227,12 @@ private fun AnimatedGifPreview(
             contentScale = contentScale,
             modifier = Modifier.fillMaxSize(),
             onState = { state ->
-                animationReady = state is AsyncImagePainter.State.Success
-                activeDrawable = (state as? AsyncImagePainter.State.Success)
-                    ?.let { (it.result.image as? DrawableImage)?.drawable }
+                val loadedImage = (state as? AsyncImagePainter.State.Success)?.result?.image
+                animationReady = loadedImage != null
+                activeDrawable = (loadedImage as? DrawableImage)?.drawable
+                if (loadedImage != null) {
+                    onImageSizeChanged?.invoke(IntSize(loadedImage.width, loadedImage.height))
+                }
             },
         )
     }

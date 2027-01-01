@@ -1,6 +1,7 @@
 package top.e404.emorepo.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,10 +35,14 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -107,7 +112,7 @@ internal class EmoticonLabelDrafts {
     }
 }
 
-/** 预览底部的单行命名条；调用方须按表情 md5 使用 `key`，避免输入会话跨页复用。 */
+/** 表情名称和单行编辑器。调用方按表情 md5 使用 `key`，让输入会话随当前页切换。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun EmoticonLabelBar(
@@ -123,9 +128,22 @@ internal fun EmoticonLabelBar(
     modifier: Modifier = Modifier,
 ) {
     val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusRequester = remember { FocusRequester() }
     val imeVisible = WindowInsets.isImeVisible
     var focused by remember { mutableStateOf(false) }
+    var focusRequested by remember { mutableStateOf(false) }
     var imeShown by remember { mutableStateOf(false) }
+
+    LaunchedEffect(focusRequested, enabled) {
+        if (focusRequested) {
+            if (enabled) {
+                focusRequester.requestFocus()
+                keyboard?.show()
+            }
+            focusRequested = false
+        }
+    }
 
     // 系统返回键会先被输入法用来收起键盘，此时同步结束编辑，避免还要多按一次返回。
     LaunchedEffect(focused, imeVisible) {
@@ -146,6 +164,29 @@ internal fun EmoticonLabelBar(
     // 切页会移除旧输入框，仍须用旧表情的回调提交这次编辑。
     DisposableEffect(Unit) {
         onDispose { updateFocus(false) }
+    }
+
+    if (!focused && !focusRequested && error == null) {
+        val name = text.trim()
+        val unnamed = name.isEmpty()
+        Box(
+            modifier = modifier,
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = if (unnamed) "命名表情" else name,
+                color = Color.White.copy(alpha = if (unnamed) 0.75f else 1f),
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(if (unnamed) LABEL_BAR_COLOR else Color.Transparent)
+                    .clickable(enabled = enabled && !saving, role = Role.Button) { focusRequested = true }
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            )
+        }
+        return
     }
 
     Column(
@@ -184,6 +225,7 @@ internal fun EmoticonLabelBar(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
+                    .focusRequester(focusRequester)
                     .onFocusChanged { updateFocus(it.isFocused) }
                     .semantics { contentDescription = "表情名称" },
                 decorationBox = { innerTextField ->
