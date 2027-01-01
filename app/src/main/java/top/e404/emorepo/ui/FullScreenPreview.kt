@@ -98,6 +98,7 @@ fun FullScreenPreview(
     val labelDrafts = remember { EmoticonLabelDrafts() }
     var editingLabel by remember { mutableStateOf(false) }
     var exportRecord by remember { mutableStateOf<EmoticonRecord?>(null) }
+    var closeRequested by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
     val transition = remember { Animatable(0f) }
@@ -124,11 +125,18 @@ fun FullScreenPreview(
     }
 
     fun requestClose() {
-        if (closing) return
-        closing = true
+        if (closeRequested) return
+        closeRequested = true
         focusManager.clearFocus()
         actionRecord = null
         scope.launch {
+            val blockingMd5 = labelDrafts.awaitCloseBlocker()
+            if (blockingMd5 != null) {
+                pagerState.requestScrollToPage(records.indexOfFirst { it.md5 == blockingMd5 })
+                closeRequested = false
+                return@launch
+            }
+            closing = true
             transition.animateTo(
                 targetValue = 0f,
                 animationSpec = tween(durationMillis = PREVIEW_EXIT_DURATION_MS, easing = FastOutSlowInEasing),
@@ -143,7 +151,7 @@ fun FullScreenPreview(
     }
 
     fun openActions(record: EmoticonRecord) {
-        if (closing) return
+        if (closeRequested) return
         focusManager.clearFocus()
         actionRecord = record
     }
@@ -196,7 +204,7 @@ fun FullScreenPreview(
         CompositionLocalProvider(LocalViewConfiguration provides fastDoubleTapConfig) {
             HorizontalPager(
                 state = pagerState,
-                userScrollEnabled = !closing && progress >= 0.98f,
+                userScrollEnabled = !closeRequested && progress >= 0.98f,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
@@ -301,7 +309,7 @@ fun FullScreenPreview(
                 error = labelDrafts.error(md5),
                 showSave = labelDrafts.isDirty(md5, label),
                 saving = labelDrafts.isSaving(md5),
-                enabled = !closing,
+                enabled = !closeRequested,
                 onTextChange = { labelDrafts.edit(md5, label, it) },
                 onEditingChange = { editingLabel = it },
                 onFocusLost = { saveLabel() },

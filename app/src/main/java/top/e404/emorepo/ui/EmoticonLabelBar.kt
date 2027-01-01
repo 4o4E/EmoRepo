@@ -30,6 +30,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,6 +43,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.first
 import top.e404.emorepo.protocol.ProtocolNames
 
 private val LABEL_BAR_COLOR = Color(0xE62B2B2F)
@@ -61,6 +63,12 @@ internal class EmoticonLabelDrafts {
 
     fun isDirty(md5: String, label: String?): Boolean =
         texts[md5]?.let { it.trim() != label.orEmpty() } ?: false
+
+    /** 等待各页的名称写入结束，返回需要先处理的表情。 */
+    suspend fun awaitCloseBlocker(): String? {
+        snapshotFlow { saving.isEmpty() }.first { it }
+        return errors.keys.firstOrNull() ?: texts.keys.firstOrNull()
+    }
 
     fun edit(md5: String, label: String?, text: String) {
         errors.remove(md5)

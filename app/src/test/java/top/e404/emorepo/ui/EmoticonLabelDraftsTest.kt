@@ -1,5 +1,10 @@
 package top.e404.emorepo.ui
 
+import androidx.compose.runtime.snapshots.Snapshot
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -38,7 +43,7 @@ class EmoticonLabelDraftsTest {
     }
 
     @Test
-    fun `invalid name is not submitted and keeps the draft`() {
+    fun `invalid name is not submitted and keeps the draft`() = runBlocking {
         val tooLong = "名".repeat(1_000)
         drafts.edit("a", null, tooLong)
 
@@ -46,9 +51,34 @@ class EmoticonLabelDraftsTest {
         assertTrue(saved.isEmpty())
         assertNotNull(drafts.error("a"))
         assertEquals(tooLong, drafts.text("a", null))
+        assertEquals("a", drafts.awaitCloseBlocker())
 
         drafts.edit("a", null, "短名")
         assertNull(drafts.error("a"))
+    }
+
+    @Test(timeout = 5_000)
+    fun `close waits for pending saves and returns to the failed emoticon`() = runBlocking {
+        drafts.edit("a", null, "甲")
+        drafts.submit("a", null, saved::add)
+        drafts.edit("b", null, "乙")
+        drafts.submit("b", null, saved::add)
+
+        val closing = async(start = CoroutineStart.UNDISPATCHED) { drafts.awaitCloseBlocker() }
+        assertFalse(closing.isCompleted)
+        Snapshot.withMutableSnapshot { drafts.onSaved("b") }
+        yield()
+        assertFalse(closing.isCompleted)
+        Snapshot.withMutableSnapshot { drafts.onSaveFailed("a", "写入失败") }
+        assertEquals("a", closing.await())
+        assertEquals("甲", drafts.text("a", null))
+        assertEquals("写入失败", drafts.error("a"))
+
+        assertTrue(drafts.submit("a", null, saved::add))
+        val closingAfterRetry = async(start = CoroutineStart.UNDISPATCHED) { drafts.awaitCloseBlocker() }
+        assertFalse(closingAfterRetry.isCompleted)
+        Snapshot.withMutableSnapshot { drafts.onSaved("a") }
+        assertNull(closingAfterRetry.await())
     }
 
     @Test

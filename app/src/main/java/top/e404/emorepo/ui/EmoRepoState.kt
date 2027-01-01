@@ -469,20 +469,18 @@ class EmoRepoState(
         onSuccess: () -> Unit,
         onFailure: (message: String) -> Unit,
     ) {
-        var succeeded = false
-        manage(
+        manageOperation(
             operationName = "update_emoticon_label",
             operation = {
                 val updatedPack = updateLabel(packName, md5, rawLabel)
                 val updatedLabel = updatedPack.records.firstOrNull { it.md5 == md5 }?.label
-                if (updatedLabel == null) "已清除表情名称" else "已命名为「$updatedLabel」"
+                RepositoryChange(if (updatedLabel == null) "已清除表情名称" else "已命名为「$updatedLabel」")
             },
             onSuccess = {
-                succeeded = true
                 context.contentResolver.notifyChange(EmoRepoIpcContract.REVISION_URI, null)
                 onSuccess()
             },
-            onComplete = { if (!succeeded) onFailure(message ?: "操作失败") },
+            onFailure = onFailure,
         )
     }
 
@@ -930,6 +928,7 @@ class EmoRepoState(
         operationName: String,
         importPackName: String? = null,
         onSuccess: () -> Unit = {},
+        onFailure: (String) -> Unit = {},
         onComplete: () -> Unit = {},
         operation: EmoticonRepository.() -> RepositoryChange,
     ) {
@@ -954,7 +953,7 @@ class EmoRepoState(
                 }
             }
             syncStatus = settingsStore.loadSyncStatus()
-            message = result.fold(
+            val operationMessage = result.fold(
                 onSuccess = {
                     DiagnosticLogger.info(
                         "repository",
@@ -981,6 +980,7 @@ class EmoRepoState(
                     if (importPackName != null) "未添加表情。${importFailureReason(error)}" else error.message ?: "操作失败"
                 },
             )
+            message = operationMessage
             if (importPackName == null || result.isSuccess) {
                 val loaded = withContext(Dispatchers.IO) { runCatching { repository.listPacks() } }
                 loaded.onSuccess { packs = it }.onFailure { error ->
@@ -990,7 +990,7 @@ class EmoRepoState(
                 }
             }
             busy = false
-            if (result.isSuccess) onSuccess()
+            if (result.isSuccess) onSuccess() else onFailure(operationMessage)
             onComplete()
         }
     }
