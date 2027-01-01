@@ -137,7 +137,7 @@ fun FullScreenPreview(
         }
     }
 
-    /** 编辑名称时先退出编辑并保留草稿，未编辑时才关闭预览。 */
+    /** 编辑名称时先退出编辑并触发保存，未编辑时才关闭预览。 */
     fun leaveEditingOrClose() {
         if (editingLabel) focusManager.clearFocus() else requestClose()
     }
@@ -286,6 +286,16 @@ fun FullScreenPreview(
         key(activeRecord.md5) {
             val md5 = activeRecord.md5
             val label = activeRecord.label
+            fun saveLabel(): Boolean = labelDrafts.submit(md5, label) { text ->
+                state.updateEmoticonLabel(
+                    packName = packName,
+                    md5 = md5,
+                    rawLabel = text,
+                    onSuccess = { labelDrafts.onSaved(md5) },
+                    onFailure = { message -> labelDrafts.onSaveFailed(md5, message) },
+                )
+            }
+
             EmoticonLabelBar(
                 text = labelDrafts.text(md5, label),
                 error = labelDrafts.error(md5),
@@ -294,18 +304,8 @@ fun FullScreenPreview(
                 enabled = !closing,
                 onTextChange = { labelDrafts.edit(md5, label, it) },
                 onEditingChange = { editingLabel = it },
-                onSubmit = {
-                    val finished = labelDrafts.submit(md5, label) { text ->
-                        state.updateEmoticonLabel(
-                            packName = packName,
-                            md5 = md5,
-                            rawLabel = text,
-                            onSuccess = { labelDrafts.onSaved(md5) },
-                            onFailure = { message -> labelDrafts.onSaveFailed(md5, message) },
-                        )
-                    }
-                    if (finished) focusManager.clearFocus()
-                },
+                onFocusLost = { saveLabel() },
+                onSubmit = { if (saveLabel()) focusManager.clearFocus() },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))

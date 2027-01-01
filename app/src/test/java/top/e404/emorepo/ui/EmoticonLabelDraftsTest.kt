@@ -12,14 +12,17 @@ class EmoticonLabelDraftsTest {
     private val saved = mutableListOf<String>()
 
     @Test
-    fun `draft stays with its own emoticon after paging`() {
+    fun `submitting the outgoing emoticon leaves the next emoticon untouched`() {
         drafts.edit("a", "旧名", "新名")
 
         assertEquals("乙", drafts.text("b", "乙"))
         assertTrue(drafts.submit("b", "乙", saved::add))
         assertTrue(saved.isEmpty())
-        assertEquals("新名", drafts.text("a", "旧名"))
-        assertTrue(drafts.isDirty("a", "旧名"))
+        assertTrue(drafts.submit("a", "旧名", saved::add))
+        assertEquals(listOf("新名"), saved)
+        assertEquals("乙", drafts.text("b", "乙"))
+        drafts.onSaved("a")
+        assertEquals("新名", drafts.text("a", "新名"))
     }
 
     @Test

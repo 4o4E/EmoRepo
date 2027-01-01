@@ -28,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -109,6 +110,7 @@ internal fun EmoticonLabelBar(
     enabled: Boolean,
     onTextChange: (String) -> Unit,
     onEditingChange: (Boolean) -> Unit,
+    onFocusLost: () -> Unit,
     onSubmit: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -125,8 +127,17 @@ internal fun EmoticonLabelBar(
             imeShown -> focusManager.clearFocus()
         }
     }
+    val submitOnFocusLost by rememberUpdatedState(onFocusLost)
+    fun updateFocus(isFocused: Boolean) {
+        if (focused == isFocused) return
+        focused = isFocused
+        onEditingChange(isFocused)
+        if (!isFocused) submitOnFocusLost()
+    }
+
+    // 切页会移除旧输入框，仍须用旧表情的回调提交这次编辑。
     DisposableEffect(Unit) {
-        onDispose { onEditingChange(false) }
+        onDispose { updateFocus(false) }
     }
 
     Column(
@@ -156,6 +167,7 @@ internal fun EmoticonLabelBar(
                 value = text,
                 onValueChange = onTextChange,
                 enabled = enabled,
+                readOnly = saving,
                 singleLine = true,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.White),
                 cursorBrush = SolidColor(Color.White),
@@ -164,10 +176,7 @@ internal fun EmoticonLabelBar(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .onFocusChanged {
-                        focused = it.isFocused
-                        onEditingChange(it.isFocused)
-                    }
+                    .onFocusChanged { updateFocus(it.isFocused) }
                     .semantics { contentDescription = "表情名称" },
                 decorationBox = { innerTextField ->
                     Box(
