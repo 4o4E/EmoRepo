@@ -7,6 +7,8 @@ import android.graphics.Color
 import android.graphics.ColorFilter
 import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.drawable.Animatable
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
@@ -79,7 +81,6 @@ class SharedEmoticonPanelController(
     private val tileSurfaceColor = if (dark) Color.rgb(35, 40, 52) else Color.WHITE
     private val tileBorderColor = if (dark) Color.argb(26, 255, 255, 255) else Color.argb(20, 24, 28, 36)
     private val countChipColor = if (dark) Color.rgb(38, 44, 56) else Color.rgb(232, 236, 244)
-    private val selectedColor = if (dark) Color.rgb(42, 74, 122) else Color.rgb(214, 231, 255)
 
     private val sheetHost = PanelRootFrameLayout(
         hostContext,
@@ -98,6 +99,7 @@ class SharedEmoticonPanelController(
     private val searchInput = EditText(hostContext)
     private val searchClearButton = TextView(hostContext)
     private val contentList = RecyclerView(hostContext)
+    private val verticalScrollIndicator = VerticalScrollIndicatorView(hostContext, dark)
     private val globalStatus = TextView(hostContext)
     private val globalProgress = ProgressBar(hostContext)
     private val previewOverlay = FrameLayout(hostContext)
@@ -109,10 +111,10 @@ class SharedEmoticonPanelController(
         context = hostContext,
         dark = dark,
         foregroundColor = foregroundColor,
-        selectedColor = selectedColor,
         loadStaticCover = ::loadStaticScrubCover,
     )
     private val touchSlop = ViewConfiguration.get(hostContext).scaledTouchSlop
+    private val minFlingVelocity = ViewConfiguration.get(hostContext).scaledMinimumFlingVelocity.toFloat()
 
     private val destroyed = AtomicBoolean(false)
     private val sending = AtomicBoolean(false)
@@ -135,13 +137,22 @@ class SharedEmoticonPanelController(
     private val previewPreloadTasks = mutableListOf<Future<*>>()
     private var autoExpandPending = false
     private var scrubBarTouchActive = false
-    private var scrubCandidate = false
+    private var iconRowCandidate = false
+    private var iconRowCaughtCoast = false
+    private var iconRowScrollActive = false
     private var packScrubActive = false
     private var scrubDownX = 0f
     private var scrubDownY = 0f
     private var scrubSelectedIndex = RecyclerView.NO_POSITION
-    private var pendingLongPressScrub: Runnable? = null
+    private var iconRowVelocityTracker: VelocityTracker? = null
     private var pendingScrubGridScroll: Runnable? = null
+    private var pendingVerticalIndicatorDim: Runnable? = null
+    private var verticalScrollDragActive = false
+    private var verticalTrackCandidate = false
+    private var verticalTrackDownX = 0f
+    private var verticalTrackDownY = 0f
+    private var verticalDragGrabOffsetY = 0f
+    private var lastVerticalDragProgress = 0f
     private var keyboardInset = 0
     private var scrubPackPositions: List<Int> = emptyList()
 
@@ -167,8 +178,9 @@ class SharedEmoticonPanelController(
     /**
      * 面板根容器统一触摸分发：
      * 1. 长按大图预览中优先处理预览拖动；
-     * 2. 落点在底部悬浮胶囊内立即截停上方惯性滚动并由胶囊独占点击/波浪拖动，
-     *    绝不穿透到底层表情列表误触发送。
+     * 2. 落点在下方手柄热区立刻进入超大波浪全局快选；
+     * 3. 落点在上方图标行支持 1:1 直接左右滑动（实时同步底栏滑块与上方网格）及轻点切包；
+     * 4. 落点在右侧纵向滑块或边缘支持拖动快速滚动全列表。
      */
     private fun dispatchPanelTouch(event: MotionEvent): Boolean {
         if (touchPreviewActive) {
@@ -179,47 +191,120 @@ class SharedEmoticonPanelController(
             handlePackScrubMotion(event)
             return true
         }
+        if (iconRowScrollActive) {
+            handleIconRowScrollMotion(event)
+            return true
+        }
+        if (verticalScrollDragActive) {
+            handleVerticalScrollDragMotion(event)
+            return true
+        }
         if (packs.isEmpty()) return false
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                if (packScrubOverlay.isPointInInteractionArea(event.rawX, event.rawY)) {
+                verticalTrackCandidate = false
+                if (packScrubOverlay.isPointInHandleArea(event.rawX, event.rawY)) {
                     contentList.stopScroll()
                     scrubBarTouchActive = true
-                    scrubCandidate = true
+                    beginPackScrub(event.rawX)
+                    return true
+                }
+                if (packScrubOverlay.isPointInIconRowArea(event.rawX, event.rawY)) {
+                    contentList.stopScroll()
+                    scrubBarTouchActive = true
+                    iconRowCandidate = true
+                    iconRowCaughtCoast = packScrubOverlay.stopDirectScrollCoast()
                     scrubDownX = event.rawX
                     scrubDownY = event.rawY
-                    scheduleLongPressScrub(event.rawX)
+                    iconRowVelocityTracker?.recycle()
+                    iconRowVelocityTracker = VelocityTracker.obtain().also { it.addMovement(event) }
                     return true
+                }
+                if (verticalScrollIndicator.isPointOnThumb(event.rawX, event.rawY)) {
+                    beginVerticalScrollDrag(event.rawY, preserveGrabOffset = true)
+                    return true
+                }
+                if (verticalScrollIndicator.isPointOnTrack(event.rawX, event.rawY)) {
+                    verticalTrackCandidate = true
+                    verticalTrackDownX = event.rawX
+                    verticalTrackDownY = event.rawY
                 }
             }
 
             MotionEvent.ACTION_MOVE -> {
-                if (scrubCandidate) {
+                if (iconRowCandidate) {
+                    iconRowVelocityTracker?.addMovement(event)
                     val dx = kotlin.math.abs(event.rawX - scrubDownX)
                     val dy = kotlin.math.abs(event.rawY - scrubDownY)
                     if (dx >= touchSlop * SCRUB_START_SLOP_RATIO && dx >= dy * SCRUB_HORIZONTAL_BIAS) {
-                        beginPackScrub(event.rawX)
+                        beginIconRowDirectScroll(event.rawX)
                         return true
                     }
                     if (dy >= touchSlop * 2.5f && dy > dx * 2f) {
-                        cancelLongPressScrub()
-                        scrubCandidate = false
+                        iconRowCandidate = false
                         scrubBarTouchActive = false
+                        recycleIconRowVelocityTracker()
                     }
                     return true
+                }
+                if (verticalTrackCandidate) {
+                    val dx = kotlin.math.abs(event.rawX - verticalTrackDownX)
+                    val dy = kotlin.math.abs(event.rawY - verticalTrackDownY)
+                    if (dy >= touchSlop * VERTICAL_DRAG_START_SLOP_RATIO && dy >= dx) {
+                        verticalTrackCandidate = false
+                        cancelDrawerTouch(event)
+                        beginVerticalScrollDrag(event.rawY, preserveGrabOffset = false)
+                        return true
+                    }
+                    if (dx >= touchSlop * 1.5f && dx > dy * 1.5f) {
+                        verticalTrackCandidate = false
+                    }
                 }
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                if (scrubCandidate) {
+                verticalTrackCandidate = false
+                if (iconRowCandidate) {
                     val isTap = event.actionMasked == MotionEvent.ACTION_UP
-                    cancelLongPressScrub()
-                    scrubCandidate = false
+                    val caughtCoast = iconRowCaughtCoast
+                    iconRowCandidate = false
+                    iconRowCaughtCoast = false
                     scrubBarTouchActive = false
-                    if (isTap) {
+                    recycleIconRowVelocityTracker()
+                    if (caughtCoast) {
+                        // 轻点刹停惯性滑行后就近吸附到当前正中包，避免误跳到其他包。
+                        packScrubOverlay.endDirectScroll(
+                            velocityXPxPerSec = 0f,
+                            minFlingVelocityPxPerSec = minFlingVelocity,
+                            onPackCrossed = { crossedIndex ->
+                                if (!destroyed.get()) onScrubTargetChanged(crossedIndex)
+                            },
+                            onSettled = { settledIndex ->
+                                if (destroyed.get()) return@endDirectScroll
+                                val position = scrubPackPositions.getOrNull(settledIndex) ?: return@endDirectScroll
+                                activePackPosition = position
+                                val headerPosition = contentAdapter?.headerPositionForPack(position)
+                                if (headerPosition != null) {
+                                    contentLayoutManager?.scrollToPositionWithOffset(headerPosition, 0)
+                                    updateVerticalScrollIndicatorForPosition(
+                                        firstVisiblePosition = headerPosition,
+                                        firstVisibleTopPx = 0,
+                                        emphasize = true,
+                                    )
+                                }
+                                startPreviewPreload(
+                                    contentAdapter?.itemsForPack(position).orEmpty(),
+                                    packs[position].displayName,
+                                )
+                            },
+                        )
+                    } else if (isTap) {
                         packScrubOverlay.hitTestPack(event.rawX)?.let { hitIndex ->
-                            scrubPackPositions.getOrNull(hitIndex)?.let { selectPack(it) }
+                            scrubPackPositions.getOrNull(hitIndex)?.let { position ->
+                                packScrubOverlay.view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                selectPack(position, revealScrollIndicator = true)
+                            }
                         }
                     }
                     return true
@@ -233,6 +318,7 @@ class SharedEmoticonPanelController(
     /** 跨应用拖放开始瞬间隐去遮罩与抽屉视觉，使界面呈现点击即收起效果。 */
     fun hideVisualsForDrag() {
         finishPackScrub()
+        finishVerticalScrollDrag(preloadLandingPack = false)
         sheetHost.setBackgroundColor(Color.TRANSPARENT)
         drawerRoot.alpha = 0f
         packScrubOverlay.view.alpha = 0f
@@ -244,6 +330,8 @@ class SharedEmoticonPanelController(
         if (!destroyed.compareAndSet(false, true)) return
         hideKeyboard()
         finishPackScrub()
+        finishVerticalScrollDrag(preloadLandingPack = false)
+        hideVerticalScrollIndicator()
         packScrubOverlay.dispose()
         finishTouchPreview("面板关闭")
         stopPreviewPreload()
@@ -326,14 +414,24 @@ class SharedEmoticonPanelController(
                     if (destroyed.get()) return@post
                     if (widthChanged) contentAdapter?.notifyDataSetChanged()
                     contentAdapter?.refreshTrailingSpace()
+                    if (!packScrubActive && !iconRowScrollActive && !verticalScrollDragActive) {
+                        updateVerticalScrollIndicator(emphasize = false)
+                    }
                 }
             }
         }
         contentList.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
-                if (dy != 0) {
+                if (dy != 0 && !verticalScrollDragActive) {
                     syncActivePackFromScroll()
                     maybeAutoExpandCollapsed(dy)
+                    updateVerticalScrollIndicator(emphasize = true)
+                }
+            }
+
+            override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+                if (newState == RecyclerView.SCROLL_STATE_DRAGGING && !verticalScrollDragActive) {
+                    updateVerticalScrollIndicator(emphasize = true)
                 }
             }
         })
@@ -342,6 +440,14 @@ class SharedEmoticonPanelController(
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        content.addView(
+            verticalScrollIndicator,
+            FrameLayout.LayoutParams(
+                dp(VERTICAL_INDICATOR_WIDTH_DP),
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                Gravity.END,
             ),
         )
         globalStatus.gravity = Gravity.CENTER
@@ -573,7 +679,11 @@ class SharedEmoticonPanelController(
         topSettingsButton.visibility = View.VISIBLE
         adapter.updateSearchQuery(searchInput.text.toString())
         if (!adapter.isFiltering) selectPack(initial)
-        contentList.post { adapter.refreshTrailingSpace() }
+        contentList.post {
+            if (destroyed.get()) return@post
+            adapter.refreshTrailingSpace()
+            updateVerticalScrollIndicator(emphasize = false)
+        }
     }
 
     private fun buildSearchBar() {
@@ -674,9 +784,248 @@ class SharedEmoticonPanelController(
             baseBottom + hiddenBottom,
         )
         contentAdapter?.refreshTrailingSpace()
+        updateVerticalScrollIndicator(emphasize = false)
     }
 
-    private fun selectPack(position: Int, preload: Boolean = true) {
+    private fun verticalScrollTrackBounds(): Pair<Float, Float> {
+        val top = dp(VERTICAL_INDICATOR_MARGIN_DP).toFloat()
+        val bottom = (verticalScrollIndicator.height - contentList.paddingBottom - dp(VERTICAL_INDICATOR_MARGIN_DP))
+            .toFloat()
+        return top to bottom
+    }
+
+    private fun currentScrollSections(): List<PanelScrollSection> =
+        contentAdapter?.buildScrollSections().orEmpty()
+
+    private fun currentScrollMetrics(sections: List<PanelScrollSection>): PanelScrollMetrics {
+        val viewport = (contentList.height - contentList.paddingTop - contentList.paddingBottom).coerceAtLeast(0)
+        return computePanelScrollMetrics(
+            sections = sections,
+            columns = panelColumns,
+            headerHeightPx = dp(CONTENT_HEADER_HEIGHT_DP),
+            rowHeightPx = cellSize() + dp(CELL_MARGIN_DP) * 2,
+            footerHeightPx = contentAdapter?.currentTrailingSpaceHeight() ?: 0,
+            viewportHeightPx = viewport,
+        )
+    }
+
+    private fun updateVerticalScrollIndicator(emphasize: Boolean) {
+        val layoutManager = contentLayoutManager
+        if (destroyed.get() || contentList.visibility != View.VISIBLE || verticalScrollIndicator.height <= 0 || layoutManager == null) {
+            hideVerticalScrollIndicator()
+            return
+        }
+        val firstVisible = layoutManager.findFirstVisibleItemPosition()
+            .takeIf { it != RecyclerView.NO_POSITION } ?: 0
+        val firstView = layoutManager.findViewByPosition(firstVisible)
+        val firstTop = if (firstView != null) firstView.top - contentList.paddingTop else 0
+        updateVerticalScrollIndicatorForPosition(
+            firstVisiblePosition = firstVisible,
+            firstVisibleTopPx = firstTop,
+            emphasize = emphasize,
+        )
+    }
+
+    /** 按已知目标条目与偏移同帧更新右侧滚动条，使底栏点击/拖动切包时零延迟联动。 */
+    private fun updateVerticalScrollIndicatorForPosition(
+        firstVisiblePosition: Int,
+        firstVisibleTopPx: Int,
+        emphasize: Boolean,
+    ) {
+        if (destroyed.get() || contentList.visibility != View.VISIBLE || verticalScrollIndicator.height <= 0) {
+            hideVerticalScrollIndicator()
+            return
+        }
+        val adapter = contentAdapter
+        val sections = currentScrollSections()
+        if (adapter == null || sections.isEmpty()) {
+            hideVerticalScrollIndicator()
+            return
+        }
+        val metrics = currentScrollMetrics(sections)
+        val viewport = (contentList.height - contentList.paddingTop - contentList.paddingBottom).coerceAtLeast(0)
+        val (trackTop, trackBottom) = verticalScrollTrackBounds()
+        if (metrics.maxScrollOffsetPx <= 0 || viewport <= 0) {
+            hideVerticalScrollIndicator()
+            return
+        }
+        val scrollOffset = resolvePanelScrollOffsetPx(
+            sections = sections,
+            columns = panelColumns,
+            headerHeightPx = dp(CONTENT_HEADER_HEIGHT_DP),
+            rowHeightPx = cellSize() + dp(CELL_MARGIN_DP) * 2,
+            footerAdapterPosition = adapter.footerAdapterPosition(),
+            firstVisiblePosition = firstVisiblePosition,
+            firstVisibleTopPx = firstVisibleTopPx,
+            maxScrollOffsetPx = metrics.maxScrollOffsetPx,
+        )
+        val spec = computeVerticalScrollIndicatorSpec(
+            scrollOffset = scrollOffset,
+            scrollExtent = viewport,
+            scrollRange = metrics.totalHeightPx,
+            trackTopPx = trackTop,
+            trackBottomPx = trackBottom,
+            minThumbHeightPx = dp(VERTICAL_INDICATOR_MIN_THUMB_DP).toFloat(),
+        )
+        if (spec == null) {
+            hideVerticalScrollIndicator()
+            return
+        }
+        verticalScrollIndicator.updateSpec(spec, trackTop, trackBottom)
+        if (verticalScrollDragActive) return
+        if (emphasize) {
+            emphasizeVerticalScrollIndicator()
+        } else if (pendingVerticalIndicatorDim == null && verticalScrollIndicator.alpha < 0.05f) {
+            verticalScrollIndicator.alpha = VERTICAL_INDICATOR_IDLE_ALPHA
+        }
+    }
+
+    private fun emphasizeVerticalScrollIndicator() {
+        pendingVerticalIndicatorDim?.let(mainHandler::removeCallbacks)
+        verticalScrollIndicator.animate().cancel()
+        if (verticalScrollIndicator.alpha < VERTICAL_INDICATOR_ACTIVE_ALPHA - 0.01f) {
+            verticalScrollIndicator.animate()
+                .alpha(VERTICAL_INDICATOR_ACTIVE_ALPHA)
+                .setDuration(VERTICAL_INDICATOR_FADE_IN_MS)
+                .start()
+        }
+        val settleIdle = Runnable {
+            pendingVerticalIndicatorDim = null
+            if (destroyed.get() || verticalScrollDragActive) return@Runnable
+            verticalScrollIndicator.animate()
+                .alpha(VERTICAL_INDICATOR_IDLE_ALPHA)
+                .setDuration(VERTICAL_INDICATOR_FADE_OUT_MS)
+                .start()
+        }
+        pendingVerticalIndicatorDim = settleIdle
+        mainHandler.postDelayed(settleIdle, VERTICAL_INDICATOR_HIDE_DELAY_MS)
+    }
+
+    private fun hideVerticalScrollIndicator() {
+        pendingVerticalIndicatorDim?.let(mainHandler::removeCallbacks)
+        pendingVerticalIndicatorDim = null
+        verticalScrollIndicator.animate().cancel()
+        verticalScrollIndicator.alpha = 0f
+        verticalScrollIndicator.setDragging(false)
+        verticalScrollIndicator.updateSpec(null, 0f, 0f)
+    }
+
+    private fun cancelDrawerTouch(sourceEvent: MotionEvent) {
+        val cancel = MotionEvent.obtain(sourceEvent).apply { action = MotionEvent.ACTION_CANCEL }
+        try {
+            drawerRoot.dispatchTouchEvent(cancel)
+        } finally {
+            cancel.recycle()
+        }
+    }
+
+    private fun beginVerticalScrollDrag(rawY: Float, preserveGrabOffset: Boolean) {
+        val currentSpec = verticalScrollIndicator.currentSpec ?: return
+        verticalScrollDragActive = true
+        verticalTrackCandidate = false
+        contentList.stopScroll()
+        stopPreviewPreload()
+        pendingVerticalIndicatorDim?.let(mainHandler::removeCallbacks)
+        pendingVerticalIndicatorDim = null
+        verticalScrollIndicator.animate().cancel()
+        verticalScrollIndicator.alpha = 1f
+        verticalScrollIndicator.setDragging(true)
+
+        val localY = verticalScrollIndicator.toLocalY(rawY)
+        val thumbCenterY = currentSpec.thumbTopPx + currentSpec.thumbHeightPx / 2f
+        verticalDragGrabOffsetY = if (preserveGrabOffset) localY - thumbCenterY else 0f
+        applyVerticalScrollDragY(rawY)
+    }
+
+    private fun handleVerticalScrollDragMotion(event: MotionEvent) {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_MOVE -> applyVerticalScrollDragY(event.rawY)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> finishVerticalScrollDrag(preloadLandingPack = true)
+        }
+    }
+
+    private fun applyVerticalScrollDragY(rawY: Float) {
+        val adapter = contentAdapter ?: return
+        val layoutManager = contentLayoutManager ?: return
+        val sections = currentScrollSections()
+        if (sections.isEmpty()) return
+        val metrics = currentScrollMetrics(sections)
+        val viewport = (contentList.height - contentList.paddingTop - contentList.paddingBottom).coerceAtLeast(0)
+        if (metrics.maxScrollOffsetPx <= 0 || viewport <= 0) return
+
+        val (trackTop, trackBottom) = verticalScrollTrackBounds()
+        val existingThumbHeight = verticalScrollIndicator.currentSpec?.thumbHeightPx
+            ?: dp(VERTICAL_INDICATOR_MIN_THUMB_DP).toFloat()
+        val localY = verticalScrollIndicator.toLocalY(rawY)
+        val targetThumbCenterY = localY - verticalDragGrabOffsetY
+        val progress = mapVerticalDragCenterYToProgress(
+            thumbCenterYPx = targetThumbCenterY,
+            trackTopPx = trackTop,
+            trackBottomPx = trackBottom,
+            thumbHeightPx = existingThumbHeight,
+        )
+        lastVerticalDragProgress = progress
+
+        val targetOffset = (progress * metrics.maxScrollOffsetPx).toInt().coerceIn(0, metrics.maxScrollOffsetPx)
+        val spec = computeVerticalScrollIndicatorSpec(
+            scrollOffset = targetOffset,
+            scrollExtent = viewport,
+            scrollRange = metrics.totalHeightPx,
+            trackTopPx = trackTop,
+            trackBottomPx = trackBottom,
+            minThumbHeightPx = dp(VERTICAL_INDICATOR_MIN_THUMB_DP).toFloat(),
+        )
+        if (spec != null) {
+            verticalScrollIndicator.updateSpec(spec, trackTop, trackBottom)
+        }
+
+        val targetPos = resolvePanelScrollPositionForProgress(
+            sections = sections,
+            columns = panelColumns,
+            headerHeightPx = dp(CONTENT_HEADER_HEIGHT_DP),
+            rowHeightPx = cellSize() + dp(CELL_MARGIN_DP) * 2,
+            footerAdapterPosition = adapter.footerAdapterPosition(),
+            maxScrollOffsetPx = metrics.maxScrollOffsetPx,
+            progress = progress,
+        ) ?: return
+        layoutManager.scrollToPositionWithOffset(targetPos.adapterPosition, targetPos.offsetPx)
+        adapter.packPositionAt(targetPos.adapterPosition)?.let { packPos ->
+            activatePack(packPos, preload = false)
+        }
+    }
+
+    private fun finishVerticalScrollDrag(preloadLandingPack: Boolean) {
+        if (!verticalScrollDragActive) return
+        verticalScrollDragActive = false
+        verticalTrackCandidate = false
+        verticalDragGrabOffsetY = 0f
+        verticalScrollIndicator.setDragging(false)
+        emphasizeVerticalScrollIndicator()
+        if (preloadLandingPack && activePackPosition in packs.indices) {
+            startPreviewPreload(
+                contentAdapter?.itemsForPack(activePackPosition).orEmpty(),
+                packs[activePackPosition].displayName,
+            )
+        }
+        if (preloadLandingPack &&
+            lastVerticalDragProgress >= 0.99f &&
+            contentAdapter?.isFiltering != true &&
+            !collapsedExpanded &&
+            packs.any(SharedPanelPack::collapsed)
+        ) {
+            contentList.post {
+                if (!destroyed.get() && !collapsedExpanded) {
+                    updateCollapsedExpanded(expanded = true, preserveAnchor = true)
+                }
+            }
+        }
+    }
+
+    private fun selectPack(
+        position: Int,
+        preload: Boolean = true,
+        revealScrollIndicator: Boolean = false,
+    ) {
         if (position !in packs.indices) return
         if (contentAdapter?.isFiltering != true && packs[position].collapsed && !collapsedExpanded) {
             updateCollapsedExpanded(expanded = true, preserveAnchor = false)
@@ -685,22 +1034,28 @@ class SharedEmoticonPanelController(
         activatePack(position, preload = preload)
         val layoutManager = contentLayoutManager ?: return
         layoutManager.scrollToPositionWithOffset(adapterPosition, 0)
+        updateVerticalScrollIndicatorForPosition(
+            firstVisiblePosition = adapterPosition,
+            firstVisibleTopPx = 0,
+            emphasize = revealScrollIndicator,
+        )
     }
 
     private fun activatePack(position: Int, preload: Boolean = true) {
-        if (position !in packs.indices) return
-        if (activePackPosition != position) {
-            activePackPosition = position
-            if (preload) {
-                startPreviewPreload(contentAdapter?.itemsForPack(position).orEmpty(), packs[position].displayName)
-            }
+        // 仅在真正切换到新表情包时联动底栏，避免同一表情包内滚动导致底栏反复微调。
+        if (position !in packs.indices || activePackPosition == position) return
+        activePackPosition = position
+        if (preload) {
+            startPreviewPreload(contentAdapter?.itemsForPack(position).orEmpty(), packs[position].displayName)
         }
-        scrubPackPositions.indexOf(position).takeIf { it >= 0 }?.let { packScrubOverlay.selectIdlePack(it, animate = true) }
+        scrubPackPositions.indexOf(position).takeIf { it >= 0 }?.let {
+            packScrubOverlay.selectIdlePack(it, animate = true)
+        }
     }
 
     private fun syncActivePackFromScroll() {
-        // 用户正在操作底部快选胶囊时，禁止上方惯性回调抢占选中态与胶囊位置。
-        if (scrubBarTouchActive || packScrubActive) return
+        // 用户正在操作底部图标行（含惯性滑行）或手柄快选时，禁止上方惯性回调抢占选中态与底栏位置。
+        if (scrubBarTouchActive || packScrubActive || iconRowScrollActive || packScrubOverlay.isDirectScrollCoasting) return
         val first = contentLayoutManager?.findFirstVisibleItemPosition()
             ?.takeIf { it != RecyclerView.NO_POSITION } ?: return
         contentAdapter?.packPositionAt(first)?.let(::activatePack)
@@ -883,6 +1238,7 @@ class SharedEmoticonPanelController(
         globalStatus.visibility = View.VISIBLE
         globalProgress.visibility = if (loading) View.VISIBLE else View.GONE
         contentList.visibility = View.GONE
+        hideVerticalScrollIndicator()
         topSettingsButton.visibility = View.GONE
         searchBarContainer.visibility = View.GONE
         packScrubOverlay.setModeVisible(false)
@@ -1098,6 +1454,19 @@ class SharedEmoticonPanelController(
 
         fun lastContentPosition(): Int = entries.indexOfLast { entry -> entry != ContentEntry.Footer }
 
+        fun footerAdapterPosition(): Int =
+            entries.indexOfLast { entry -> entry == ContentEntry.Footer }.coerceAtLeast(0)
+
+        fun currentTrailingSpaceHeight(): Int = trailingSpaceHeight()
+
+        fun buildScrollSections(): List<PanelScrollSection> = buildList {
+            for (index in entries.indices) {
+                val header = entries[index] as? ContentEntry.Header ?: continue
+                val count = itemsForPack(header.packPosition)?.size ?: allPacks[header.packPosition].itemCount
+                add(PanelScrollSection(headerAdapterPosition = index, itemCount = count))
+            }
+        }
+
         fun refreshTrailingSpace() {
             entries.lastIndex.takeIf { entries.getOrNull(it) == ContentEntry.Footer }?.let(::notifyItemChanged)
         }
@@ -1112,6 +1481,15 @@ class SharedEmoticonPanelController(
                 contentList.post {
                     restoreAnchor(anchor)
                     syncActivePackFromScroll()
+                    if (!packScrubActive && !iconRowScrollActive && !verticalScrollDragActive) {
+                        updateVerticalScrollIndicator(emphasize = false)
+                    }
+                }
+            } else {
+                contentList.post {
+                    if (!destroyed.get() && !packScrubActive && !iconRowScrollActive && !verticalScrollDragActive) {
+                        updateVerticalScrollIndicator(emphasize = false)
+                    }
                 }
             }
         }
@@ -1169,6 +1547,9 @@ class SharedEmoticonPanelController(
             entries = buildEntries()
             notifyDataSetChanged()
             updateScrubPacks(if (isFiltering) displayedPacks else allPacks.indices.toList())
+            contentList.post {
+                if (!destroyed.get()) updateVerticalScrollIndicator(emphasize = false)
+            }
         }
 
         private fun applyItems(packPosition: Int, items: List<SharedPanelItem>) {
@@ -1408,26 +1789,85 @@ class SharedEmoticonPanelController(
         }
     }
 
-    private fun scheduleLongPressScrub(rawX: Float) {
-        cancelLongPressScrub()
-        val task = Runnable {
-            pendingLongPressScrub = null
-            if (!destroyed.get() && scrubCandidate && !packScrubActive) {
-                beginPackScrub(rawX)
-            }
-        }
-        pendingLongPressScrub = task
-        mainHandler.postDelayed(task, SCRUB_LONG_PRESS_DELAY_MS)
+    private fun recycleIconRowVelocityTracker() {
+        iconRowVelocityTracker?.recycle()
+        iconRowVelocityTracker = null
     }
 
-    private fun cancelLongPressScrub() {
-        pendingLongPressScrub?.let(mainHandler::removeCallbacks)
-        pendingLongPressScrub = null
+    private fun beginIconRowDirectScroll(currentRawX: Float) {
+        iconRowCandidate = false
+        iconRowCaughtCoast = false
+        iconRowScrollActive = true
+        scrubSelectedIndex = activePackPosition
+        contentList.stopScroll()
+        stopPreviewPreload()
+        if (contentAdapter?.isFiltering != true && !collapsedExpanded && packs.any(SharedPanelPack::collapsed)) {
+            updateCollapsedExpanded(expanded = true, preserveAnchor = false)
+        }
+        packScrubOverlay.beginDirectScroll()
+        val targetIndex = packScrubOverlay.updateDirectScroll(currentRawX - scrubDownX)
+        onScrubTargetChanged(targetIndex)
+    }
+
+    private fun handleIconRowScrollMotion(event: MotionEvent) {
+        iconRowVelocityTracker?.addMovement(event)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_MOVE -> {
+                if (packs.isEmpty()) return
+                val targetIndex = packScrubOverlay.updateDirectScroll(event.rawX - scrubDownX)
+                onScrubTargetChanged(targetIndex)
+            }
+            MotionEvent.ACTION_UP -> finishIconRowDirectScroll(allowFling = true)
+            MotionEvent.ACTION_CANCEL -> finishIconRowDirectScroll(allowFling = false)
+        }
+    }
+
+    private fun finishIconRowDirectScroll(allowFling: Boolean) {
+        val wasActive = iconRowScrollActive
+        val velocityX = if (allowFling) {
+            iconRowVelocityTracker?.computeCurrentVelocity(1000)
+            iconRowVelocityTracker?.xVelocity ?: 0f
+        } else {
+            0f
+        }
+        recycleIconRowVelocityTracker()
+        iconRowScrollActive = false
+        iconRowCandidate = false
+        scrubBarTouchActive = false
+        if (!wasActive) return
+
+        packScrubOverlay.endDirectScroll(
+            velocityXPxPerSec = velocityX,
+            minFlingVelocityPxPerSec = minFlingVelocity,
+            onPackCrossed = { crossedIndex ->
+                if (!destroyed.get()) onScrubTargetChanged(crossedIndex)
+            },
+            onSettled = { settledIndex ->
+                if (destroyed.get()) return@endDirectScroll
+                val position = scrubPackPositions.getOrNull(settledIndex) ?: return@endDirectScroll
+                scrubSelectedIndex = RecyclerView.NO_POSITION
+                activePackPosition = position
+                val headerPosition = contentAdapter?.headerPositionForPack(position)
+                if (headerPosition != null) {
+                    contentLayoutManager?.scrollToPositionWithOffset(headerPosition, 0)
+                    updateVerticalScrollIndicatorForPosition(
+                        firstVisiblePosition = headerPosition,
+                        firstVisibleTopPx = 0,
+                        emphasize = true,
+                    )
+                }
+                startPreviewPreload(
+                    contentAdapter?.itemsForPack(position).orEmpty(),
+                    packs[position].displayName,
+                )
+            },
+        )
     }
 
     private fun beginPackScrub(rawX: Float) {
-        cancelLongPressScrub()
-        scrubCandidate = false
+        recycleIconRowVelocityTracker()
+        iconRowCandidate = false
+        iconRowScrollActive = false
         packScrubActive = true
         scrubSelectedIndex = RecyclerView.NO_POSITION
         contentList.stopScroll()
@@ -1459,6 +1899,13 @@ class SharedEmoticonPanelController(
         scrubSelectedIndex = position
         activePackPosition = position
         packScrubOverlay.view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        contentAdapter?.headerPositionForPack(position)?.let { headerPosition ->
+            updateVerticalScrollIndicatorForPosition(
+                firstVisiblePosition = headerPosition,
+                firstVisibleTopPx = 0,
+                emphasize = true,
+            )
+        }
         scheduleScrubGridScroll(position)
     }
 
@@ -1470,6 +1917,11 @@ class SharedEmoticonPanelController(
             if (destroyed.get() || packPosition !in packs.indices) return@Runnable
             val headerPosition = contentAdapter?.headerPositionForPack(packPosition) ?: return@Runnable
             contentLayoutManager?.scrollToPositionWithOffset(headerPosition, 0)
+            updateVerticalScrollIndicatorForPosition(
+                firstVisiblePosition = headerPosition,
+                firstVisibleTopPx = 0,
+                emphasize = true,
+            )
         }
         pendingScrubGridScroll = task
         mainHandler.post(task)
@@ -1478,11 +1930,13 @@ class SharedEmoticonPanelController(
     private fun finishPackScrub() {
         val finalIndex = scrubSelectedIndex
         val wasActive = packScrubActive
-        cancelLongPressScrub()
+        recycleIconRowVelocityTracker()
+        iconRowScrollActive = false
         pendingScrubGridScroll?.let(mainHandler::removeCallbacks)
         pendingScrubGridScroll = null
         packScrubActive = false
-        scrubCandidate = false
+        iconRowCandidate = false
+        iconRowCaughtCoast = false
         scrubBarTouchActive = false
         scrubSelectedIndex = RecyclerView.NO_POSITION
         if (wasActive && finalIndex in packs.indices) {
@@ -1490,6 +1944,11 @@ class SharedEmoticonPanelController(
             val headerPosition = contentAdapter?.headerPositionForPack(finalIndex)
             if (headerPosition != null) {
                 contentLayoutManager?.scrollToPositionWithOffset(headerPosition, 0)
+                updateVerticalScrollIndicatorForPosition(
+                    firstVisiblePosition = headerPosition,
+                    firstVisibleTopPx = 0,
+                    emphasize = true,
+                )
             }
             activePackPosition = finalIndex
             startPreviewPreload(
@@ -1798,6 +2257,96 @@ class SharedEmoticonPanelController(
         }
     }
 
+    /** 列表右侧可拖动纵向滑动条：常驻极淡提示，按住滑块或边缘拖动可直达全列表任意位置。 */
+    private class VerticalScrollIndicatorView(
+        context: Context,
+        dark: Boolean,
+    ) : View(context) {
+        private val density = context.resources.displayMetrics.density
+        private val idleColor = if (dark) Color.argb(140, 238, 241, 247) else Color.argb(115, 24, 28, 36)
+        private val dragColor = if (dark) Color.rgb(96, 165, 250) else Color.rgb(37, 99, 235)
+        private val thumbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = idleColor }
+        private val thumbRect = RectF()
+        private val screenLocation = IntArray(2)
+        private var trackTopPx = 0f
+        private var trackBottomPx = 0f
+        private var dragging = false
+        var currentSpec: VerticalScrollIndicatorSpec? = null
+            private set
+
+        init {
+            alpha = 0f
+            isClickable = false
+            isFocusable = false
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+
+        fun setDragging(active: Boolean) {
+            if (dragging == active) return
+            dragging = active
+            thumbPaint.color = if (active) dragColor else idleColor
+            invalidate()
+        }
+
+        fun updateSpec(next: VerticalScrollIndicatorSpec?, trackTop: Float, trackBottom: Float) {
+            currentSpec = next
+            trackTopPx = trackTop
+            trackBottomPx = trackBottom
+            updateSystemGestureExclusion(next)
+            invalidate()
+        }
+
+        fun toLocalY(rawY: Float): Float {
+            getLocationOnScreen(screenLocation)
+            return rawY - screenLocation[1]
+        }
+
+        fun isPointOnThumb(rawX: Float, rawY: Float): Boolean {
+            val spec = currentSpec ?: return false
+            if (width <= 0 || height <= 0) return false
+            getLocationOnScreen(screenLocation)
+            val localX = rawX - screenLocation[0]
+            val localY = rawY - screenLocation[1]
+            val slopY = 20f * density
+            return localX >= 0f && localX <= width + 8f * density &&
+                localY >= spec.thumbTopPx - slopY &&
+                localY <= spec.thumbTopPx + spec.thumbHeightPx + slopY
+        }
+
+        fun isPointOnTrack(rawX: Float, rawY: Float): Boolean {
+            if (currentSpec == null || width <= 0 || height <= 0) return false
+            getLocationOnScreen(screenLocation)
+            val localX = rawX - screenLocation[0]
+            val localY = rawY - screenLocation[1]
+            val trackStripStart = (width - 20f * density).coerceAtLeast(0f)
+            return localX >= trackStripStart && localX <= width + 8f * density &&
+                localY >= trackTopPx && localY <= trackBottomPx
+        }
+
+        private fun updateSystemGestureExclusion(spec: VerticalScrollIndicatorSpec?) {
+            if (Build.VERSION.SDK_INT < 29) return
+            if (spec == null || width <= 0 || height <= 0) {
+                ViewCompat.setSystemGestureExclusionRects(this, emptyList())
+                return
+            }
+            val padY = (16f * density).toInt()
+            val top = (spec.thumbTopPx.toInt() - padY).coerceIn(0, height)
+            val bottom = ((spec.thumbTopPx + spec.thumbHeightPx).toInt() + padY).coerceIn(top, height)
+            ViewCompat.setSystemGestureExclusionRects(this, listOf(Rect(0, top, width, bottom)))
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val current = currentSpec ?: return
+            val thumbWidth = (if (dragging) 6.5f else 4f) * density
+            val rightInset = 3f * density
+            val right = (width - rightInset).coerceAtLeast(thumbWidth)
+            val left = right - thumbWidth
+            val radius = thumbWidth / 2f
+            thumbRect.set(left, current.thumbTopPx, right, current.thumbTopPx + current.thumbHeightPx)
+            canvas.drawRoundRect(thumbRect, radius, radius, thumbPaint)
+        }
+    }
+
     private class SettingsGearDrawable(color: Int) : Drawable() {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             this.color = color
@@ -1886,10 +2435,9 @@ class SharedEmoticonPanelController(
         private const val EXPANDED_HEIGHT_RATIO = 0.92f
         private const val CONTENT_SIDE_PADDING_DP = 8
         private const val CELL_MARGIN_DP = 3
-        private const val SCRUB_OVERLAY_HEIGHT_DP = 220
-        private const val SCRUB_COVER_DECODE_DP = 82
-        private const val SCRUB_START_SLOP_RATIO = 0.55f
-        private const val SCRUB_LONG_PRESS_DELAY_MS = 150L
+        private const val SCRUB_OVERLAY_HEIGHT_DP = 268
+        private const val SCRUB_COVER_DECODE_DP = 112
+        private const val SCRUB_START_SLOP_RATIO = 0.50f
         private const val SCRUB_HORIZONTAL_BIAS = 0.65f
         private const val PREVIEW_CARD_SIZE_DP = 190
         private const val PREVIEW_ANCHOR_MARGIN_DP = 8
@@ -1905,6 +2453,15 @@ class SharedEmoticonPanelController(
         private const val DRAWER_CLOSE_VELOCITY = 1_200f
         private const val DRAWER_CLOSE_DURATION_MS = 160L
         private const val DRAWER_RESIZE_DURATION_MS = 220L
+        private const val VERTICAL_INDICATOR_WIDTH_DP = 32
+        private const val VERTICAL_INDICATOR_MARGIN_DP = 6
+        private const val VERTICAL_INDICATOR_MIN_THUMB_DP = 36
+        private const val VERTICAL_INDICATOR_IDLE_ALPHA = 0.45f
+        private const val VERTICAL_INDICATOR_ACTIVE_ALPHA = 0.90f
+        private const val VERTICAL_INDICATOR_FADE_IN_MS = 120L
+        private const val VERTICAL_INDICATOR_FADE_OUT_MS = 350L
+        private const val VERTICAL_INDICATOR_HIDE_DELAY_MS = 900L
+        private const val VERTICAL_DRAG_START_SLOP_RATIO = 0.50f
     }
 }
 
