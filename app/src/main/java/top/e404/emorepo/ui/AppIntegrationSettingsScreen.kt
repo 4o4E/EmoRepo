@@ -31,6 +31,7 @@ import top.e404.emorepo.config.OverlayTriggerMode
 import top.e404.emorepo.config.QqIntegrationMode
 import top.e404.emorepo.config.WECHAT_PACKAGE_NAME
 import top.e404.emorepo.config.WechatIntegrationMode
+import top.e404.emorepo.overlay.AccessibilityServiceState
 import top.e404.emorepo.overlay.EmoRepoAccessibilityService
 import top.e404.emorepo.overlay.EmoRepoQuickTileService
 import top.e404.emorepo.qqbot.QqBotKeepAliveMode
@@ -49,7 +50,8 @@ fun QqIntegrationSettingsScreen(
     val settings = state.settings
     val qqBotRuntimeState by QqBotRuntime.state.collectAsState()
     val qqBotEnabled = remember(qqBotRuntimeState) { QqBotSettingsStore(context).load().enabled }
-    val accessibilityRunning = rememberAccessibilityRunningState(context)
+    val accessibilityState = rememberAccessibilityServiceState(context)
+    val ignoringBatteryOptimizations = rememberIgnoringBatteryOptimizationsState(context)
     var showModeDialog by remember { mutableStateOf(false) }
     var showTriggerDialog by remember { mutableStateOf(false) }
 
@@ -166,12 +168,27 @@ fun QqIntegrationSettingsScreen(
                     title = "无障碍服务",
                     subtitle = when {
                         !accessibilityMode -> "当前未启用无障碍模式"
-                        accessibilityRunning -> "已开启"
+                        accessibilityState == AccessibilityServiceState.RUNNING -> "运行中"
+                        accessibilityState == AccessibilityServiceState.MALFUNCTIONING ->
+                            "系统开关已开但服务故障，请前往系统设置关闭后重新开启"
                         else -> "未开启，点击前往系统设置"
                     },
-                    subtitleIsError = accessibilityMode && !accessibilityRunning,
+                    subtitleIsError = accessibilityMode && accessibilityState != AccessibilityServiceState.RUNNING,
                     enabled = accessibilityMode,
                     onClick = { openSystemAccessibilitySettings(context) },
+                )
+                SettingsGroupDivider()
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Battery,
+                    title = "忽略电池优化",
+                    subtitle = when {
+                        !accessibilityMode -> "开启无障碍模式后建议放行，防后台被系统强杀"
+                        ignoringBatteryOptimizations -> "已允许后台运行"
+                        else -> "未放行，建议忽略以防无障碍服务被系统清理导致故障"
+                    },
+                    subtitleIsError = accessibilityMode && !ignoringBatteryOptimizations,
+                    enabled = accessibilityMode && !ignoringBatteryOptimizations,
+                    onClick = { openIgnoreBatteryOptimizationSettings(context) },
                 )
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     SettingsGroupDivider()
@@ -179,7 +196,7 @@ fun QqIntegrationSettingsScreen(
                         icon = SettingsIcons.Tune,
                         title = "允许受限设置（Android 13+）",
                         subtitle = "无障碍开关为灰色时，点右上角菜单放行",
-                        enabled = accessibilityMode && !accessibilityRunning,
+                        enabled = accessibilityMode && accessibilityState == AccessibilityServiceState.DISABLED,
                         onClick = { openPackageInfoSettings(context, context.packageName) },
                     )
                 }
@@ -255,7 +272,8 @@ fun WechatIntegrationSettingsScreen(
 ) {
     val context = LocalContext.current
     val settings = state.settings
-    val accessibilityRunning = rememberAccessibilityRunningState(context)
+    val accessibilityState = rememberAccessibilityServiceState(context)
+    val ignoringBatteryOptimizations = rememberIgnoringBatteryOptimizationsState(context)
     var showModeDialog by remember { mutableStateOf(false) }
     var showTriggerDialog by remember { mutableStateOf(false) }
 
@@ -313,12 +331,27 @@ fun WechatIntegrationSettingsScreen(
                     title = "无障碍服务",
                     subtitle = when {
                         !accessibilityMode -> "当前未启用无障碍模式"
-                        accessibilityRunning -> "已开启"
+                        accessibilityState == AccessibilityServiceState.RUNNING -> "运行中"
+                        accessibilityState == AccessibilityServiceState.MALFUNCTIONING ->
+                            "系统开关已开但服务故障，请前往系统设置关闭后重新开启"
                         else -> "未开启，点击前往系统设置"
                     },
-                    subtitleIsError = accessibilityMode && !accessibilityRunning,
+                    subtitleIsError = accessibilityMode && accessibilityState != AccessibilityServiceState.RUNNING,
                     enabled = accessibilityMode,
                     onClick = { openSystemAccessibilitySettings(context) },
+                )
+                SettingsGroupDivider()
+                SettingsNavigationRow(
+                    icon = SettingsIcons.Battery,
+                    title = "忽略电池优化",
+                    subtitle = when {
+                        !accessibilityMode -> "开启无障碍模式后建议放行，防后台被系统强杀"
+                        ignoringBatteryOptimizations -> "已允许后台运行"
+                        else -> "未放行，建议忽略以防无障碍服务被系统清理导致故障"
+                    },
+                    subtitleIsError = accessibilityMode && !ignoringBatteryOptimizations,
+                    enabled = accessibilityMode && !ignoringBatteryOptimizations,
+                    onClick = { openIgnoreBatteryOptimizationSettings(context) },
                 )
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     SettingsGroupDivider()
@@ -326,7 +359,7 @@ fun WechatIntegrationSettingsScreen(
                         icon = SettingsIcons.Tune,
                         title = "允许受限设置（Android 13+）",
                         subtitle = "无障碍开关为灰色时，点右上角菜单放行",
-                        enabled = accessibilityMode && !accessibilityRunning,
+                        enabled = accessibilityMode && accessibilityState == AccessibilityServiceState.DISABLED,
                         onClick = { openPackageInfoSettings(context, context.packageName) },
                     )
                 }
@@ -398,25 +431,55 @@ fun WechatIntegrationSettingsScreen(
 }
 
 @Composable
-private fun rememberAccessibilityRunningState(context: Context): Boolean {
+internal fun rememberAccessibilityServiceState(context: Context): AccessibilityServiceState {
     val lifecycleOwner = LocalLifecycleOwner.current
-    var running by remember {
-        mutableStateOf(
-            EmoRepoAccessibilityService.isRunning() ||
-                EmoRepoAccessibilityService.isEnabledInSettings(context),
-        )
+    val serviceRunning by EmoRepoAccessibilityService.runningState.collectAsState()
+    var enabledInSettings by remember {
+        mutableStateOf(EmoRepoAccessibilityService.isEnabledInSettings(context))
     }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                running = EmoRepoAccessibilityService.isRunning() ||
-                    EmoRepoAccessibilityService.isEnabledInSettings(context)
+                enabledInSettings = EmoRepoAccessibilityService.isEnabledInSettings(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    return running
+    return when {
+        serviceRunning -> AccessibilityServiceState.RUNNING
+        enabledInSettings -> AccessibilityServiceState.MALFUNCTIONING
+        else -> AccessibilityServiceState.DISABLED
+    }
+}
+
+@Composable
+internal fun rememberIgnoringBatteryOptimizationsState(context: Context): Boolean {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var ignoring by remember {
+        mutableStateOf(EmoRepoAccessibilityService.isIgnoringBatteryOptimizations(context))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                ignoring = EmoRepoAccessibilityService.isIgnoringBatteryOptimizations(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    return ignoring
+}
+
+internal fun openIgnoreBatteryOptimizationSettings(context: Context) {
+    val directIntent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+        .setData(Uri.parse("package:${context.packageName}"))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    if (runCatching { context.startActivity(directIntent) }.isSuccess) return
+    val listIntent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    if (runCatching { context.startActivity(listIntent) }.isSuccess) return
+    openPackageInfoSettings(context, context.packageName)
 }
 
 internal fun qqModeLabel(mode: QqIntegrationMode): String = when (mode) {

@@ -51,6 +51,12 @@ internal class WeChatGifAutoSender(
         activeWindowSignal.get()?.invoke(windowId, className)
     }
 
+    fun shutdown() {
+        activeWindowSignal.set(null)
+        mainHandler.removeCallbacksAndMessages(null)
+        worker.shutdownNow()
+    }
+
     fun send(
         file: File,
         startedAtMs: Long,

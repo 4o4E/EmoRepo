@@ -1,10 +1,14 @@
 package top.e404.emorepo.overlay
 
+import android.app.ApplicationExitInfo
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import top.e404.emorepo.config.QQ_PACKAGE_NAME
 import top.e404.emorepo.config.WECHAT_PACKAGE_NAME
+import top.e404.emorepo.diagnostics.ProcessExitDiagnostics
 
 class OverlayCoreTest {
     @Test
@@ -249,6 +253,78 @@ class OverlayCoreTest {
             iconColor = rgb(30, 30, 30),
             gridDivider = rgb(235, 235, 235),
         )
+    }
+
+    @Test
+    fun `distinguishes running malfunctioning and disabled accessibility service states`() {
+        assertEquals(
+            AccessibilityServiceState.RUNNING,
+            resolveAccessibilityServiceState(serviceRunning = true, enabledInSettings = true),
+        )
+        assertEquals(
+            AccessibilityServiceState.RUNNING,
+            resolveAccessibilityServiceState(serviceRunning = true, enabledInSettings = false),
+        )
+        assertEquals(
+            AccessibilityServiceState.MALFUNCTIONING,
+            resolveAccessibilityServiceState(serviceRunning = false, enabledInSettings = true),
+        )
+        assertEquals(
+            AccessibilityServiceState.DISABLED,
+            resolveAccessibilityServiceState(serviceRunning = false, enabledInSettings = false),
+        )
+    }
+
+    @Test
+    fun `skips unrelated app window inspection only when no target chat or overlay is active`() {
+        assertTrue(
+            shouldSkipNonTargetWindowInspection(
+                eventPackage = "com.android.settings",
+                currentForegroundPackage = "com.android.launcher",
+                floatingBallShowing = false,
+                panelOpen = false,
+                sendingInProgress = false,
+            ),
+        )
+        assertFalse(
+            shouldSkipNonTargetWindowInspection(
+                eventPackage = QQ_PACKAGE_NAME,
+                currentForegroundPackage = "com.android.launcher",
+                floatingBallShowing = false,
+                panelOpen = false,
+                sendingInProgress = false,
+            ),
+        )
+        assertFalse(
+            shouldSkipNonTargetWindowInspection(
+                eventPackage = "com.android.launcher",
+                currentForegroundPackage = WECHAT_PACKAGE_NAME,
+                floatingBallShowing = false,
+                panelOpen = false,
+                sendingInProgress = false,
+            ),
+        )
+        assertFalse(
+            shouldSkipNonTargetWindowInspection(
+                eventPackage = "com.android.settings",
+                currentForegroundPackage = "com.android.launcher",
+                floatingBallShowing = true,
+                panelOpen = false,
+                sendingInProgress = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `classifies system process exit reasons for background kill and crash diagnostics`() {
+        assertEquals("FREEZER", ProcessExitDiagnostics.processExitReasonName(ApplicationExitInfo.REASON_FREEZER))
+        assertEquals("ANR", ProcessExitDiagnostics.processExitReasonName(ApplicationExitInfo.REASON_ANR))
+        assertEquals("LOW_MEMORY", ProcessExitDiagnostics.processExitReasonName(ApplicationExitInfo.REASON_LOW_MEMORY))
+        assertTrue(ProcessExitDiagnostics.isAbnormalProcessExitReason(ApplicationExitInfo.REASON_FREEZER))
+        assertTrue(ProcessExitDiagnostics.isAbnormalProcessExitReason(ApplicationExitInfo.REASON_LOW_MEMORY))
+        assertTrue(ProcessExitDiagnostics.isAbnormalProcessExitReason(ApplicationExitInfo.REASON_ANR))
+        assertFalse(ProcessExitDiagnostics.isAbnormalProcessExitReason(ApplicationExitInfo.REASON_USER_REQUESTED))
+        assertFalse(ProcessExitDiagnostics.isAbnormalProcessExitReason(ApplicationExitInfo.REASON_PACKAGE_UPDATED))
     }
 
     private fun rgb(r: Int, g: Int, b: Int): Int =

@@ -2,10 +2,12 @@ package top.e404.emorepo.overlay
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
+import android.content.Intent
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.text.TextUtils
@@ -19,6 +21,9 @@ import android.view.inputmethod.InputMethodManager
 import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import top.e404.emorepo.BuildConfig
 import top.e404.emorepo.config.OverlayTriggerMode
 import top.e404.emorepo.config.QQ_PACKAGE_NAME
@@ -39,6 +44,44 @@ import top.e404.emorepo.repository.RecentUsageRepository
 import top.e404.emorepo.repository.EmoticonRepository
 import top.e404.emorepo.repository.UsageHistoryRepository
 import top.e404.emorepo.protocol.version.VersionJsonCodec
+
+/**
+ * 无障碍服务的实时三态：
+ * - RUNNING：服务已实际绑定并处于运行状态；
+ * - MALFUNCTIONING：系统设置中开关仍为开启，但服务未连接（被系统强杀或异常后进入「此服务出现故障」）；
+ * - DISABLED：系统设置中未开启。
+ */
+enum class AccessibilityServiceState {
+    RUNNING,
+    MALFUNCTIONING,
+    DISABLED,
+}
+
+internal fun resolveAccessibilityServiceState(
+    serviceRunning: Boolean,
+    enabledInSettings: Boolean,
+): AccessibilityServiceState = when {
+    serviceRunning -> AccessibilityServiceState.RUNNING
+    enabledInSettings -> AccessibilityServiceState.MALFUNCTIONING
+    else -> AccessibilityServiceState.DISABLED
+}
+
+/**
+ * 既不在目标聊天应用内、又无浮层展示或发送进行中时，无需为其他应用的窗口切换跨进程枚举全机窗口树。
+ */
+internal fun shouldSkipNonTargetWindowInspection(
+    eventPackage: String,
+    currentForegroundPackage: String?,
+    floatingBallShowing: Boolean,
+    panelOpen: Boolean,
+    sendingInProgress: Boolean,
+): Boolean {
+    val eventIsTarget = eventPackage == WECHAT_PACKAGE_NAME || eventPackage == QQ_PACKAGE_NAME
+    if (eventIsTarget) return false
+    val currentIsTarget = currentForegroundPackage == WECHAT_PACKAGE_NAME ||
+        currentForegroundPackage == QQ_PACKAGE_NAME
+    return !currentIsTarget && !floatingBallShowing && !panelOpen && !sendingInProgress
+}
 
 /**
  * EmoRepo 无障碍与悬浮窗核心服务：
@@ -100,6 +143,7 @@ class EmoRepoAccessibilityService : AccessibilityService() {
             },
         )
         activeInstance = this
+        mutableRunningState.value = true
         DiagnosticLogger.info("overlay_service", "connected")
         syncOverlayForCurrentForeground()
         if (QqBotSettingsStore(applicationContext).load().enabled) {
@@ -107,14 +151,30 @@ class EmoRepoAccessibilityService : AccessibilityService() {
         }
     }
 
+    override fun onUnbind(intent: Intent?): Boolean {
+        if (activeInstance === this) {
+            activeInstance = null
+            mutableRunningState.value = false
+        }
+        return super.onUnbind(intent)
+    }
+
     override fun onDestroy() {
         cancelPendingChatCheck()
+        mainHandler.removeCallbacksAndMessages(null)
         QqBotRuntime.onAccessibilityDisconnected()
-        if (activeInstance === this) activeInstance = null
+        if (activeInstance === this) {
+            activeInstance = null
+            mutableRunningState.value = false
+        }
         dismissPanel(restoreBall = false)
         if (::floatingBall.isInitialized) floatingBall.hide()
         if (::statusBanner.isInitialized) statusBanner.hide()
-        if (::qqInputSuggestionOverlay.isInitialized) qqInputSuggestionOverlay.hide()
+        if (::qqInputSuggestionOverlay.isInitialized) qqInputSuggestionOverlay.shutdown()
+        if (::dragSender.isInitialized) dragSender.shutdown()
+        if (::weChatGifSender.isInitialized) weChatGifSender.shutdown()
+        usageWorker.shutdownNow()
+        gifConvertWorker.shutdownNow()
         DiagnosticLogger.info("overlay_service", "destroyed")
         super.onDestroy()
     }
@@ -188,6 +248,19 @@ class EmoRepoAccessibilityService : AccessibilityService() {
             return
         }
 
+        if (shouldSkipNonTargetWindowInspection(
+                eventPackage = pkg,
+                currentForegroundPackage = currentForegroundPackage,
+                floatingBallShowing = ::floatingBall.isInitialized && floatingBall.isShowing,
+                panelOpen = activePanelController != null,
+                sendingInProgress = sendingInProgress.get(),
+            )
+        ) {
+            currentForegroundPackage = pkg
+            cancelPendingChatCheck()
+            return
+        }
+
         // 非目标应用事件（如系统临时浮层、权限提示或跨应用拖放收尾窗口）发生时，以当前真实顶层应用窗口为准，避免误藏悬浮球。
         val effectivePkg = if (pkg == WECHAT_PACKAGE_NAME || pkg == QQ_PACKAGE_NAME) {
             pkg
@@ -211,18 +284,14 @@ class EmoRepoAccessibilityService : AccessibilityService() {
     }
 
     private fun scheduleChatScreenRecheck(targetPackage: String) {
-        cancelPendingChatCheck()
+        pendingChatCheck?.let(mainHandler::removeCallbacks)
+        pendingChatCheck = null
         val task = Runnable {
             pendingChatCheck = null
             if (activePanelController != null || sendingInProgress.get()) return@Runnable
             val top = resolveForegroundTargetPackage()
-            if (top == targetPackage) {
-                currentForegroundPackage = top
-                updateFloatingBallVisibility(top)
-            } else {
-                currentForegroundPackage = top
-                updateFloatingBallVisibility(top)
-            }
+            currentForegroundPackage = top
+            updateFloatingBallVisibility(top)
         }
         pendingChatCheck = task
         mainHandler.postDelayed(task, CHAT_SCREEN_RECHECK_DEBOUNCE_MILLIS)
@@ -709,7 +778,20 @@ class EmoRepoAccessibilityService : AccessibilityService() {
         @Volatile
         private var activeInstance: EmoRepoAccessibilityService? = null
 
+        private val mutableRunningState = MutableStateFlow(false)
+        val runningState: StateFlow<Boolean> = mutableRunningState.asStateFlow()
+
         fun isRunning(): Boolean = activeInstance != null
+
+        fun currentState(context: Context): AccessibilityServiceState = resolveAccessibilityServiceState(
+            serviceRunning = isRunning(),
+            enabledInSettings = isEnabledInSettings(context),
+        )
+
+        fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+            val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+            return powerManager.isIgnoringBatteryOptimizations(context.packageName)
+        }
 
         fun isEnabledInSettings(context: Context): Boolean {
             val expected = "${context.packageName}/${EmoRepoAccessibilityService::class.java.name}"

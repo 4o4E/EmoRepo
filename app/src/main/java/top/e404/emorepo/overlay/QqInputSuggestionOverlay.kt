@@ -108,6 +108,12 @@ internal class QqInputSuggestionOverlay(
         }
     }
 
+    fun shutdown() {
+        hide()
+        mainHandler.removeCallbacksAndMessages(null)
+        queryWorker.shutdownNow()
+    }
+
     private fun updateAnchorPositionIfShowing(anchor: QqChatInputAnchor) {
         val existing = barView ?: return
         val params = layoutParams ?: return

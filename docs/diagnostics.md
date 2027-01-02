@@ -1,11 +1,11 @@
 # 诊断日志与全链路遥测协议
 
 - 状态：`confirmed`
-- 更新：2026-12-29
+- 更新：2027-01-02
 
 ## 本地结构化日志与脱敏导出
 
-- **覆盖范围**：App 主进程、WorkManager 同步/维护、仓库管理、ContentProvider IPC、无障碍发送引擎与 QQ Hook 写入同一套脱敏结构化日志；QQ 进程日志经受控 Provider（按时间窗限流）回传主进程统一落盘。
+- **覆盖范围**：App 主进程、WorkManager 同步/维护、仓库管理、ContentProvider IPC、无障碍发送引擎与 QQ Hook 写入同一套脱敏结构化日志；QQ 进程日志经受控 Provider（按时间窗限流）回传主进程统一落盘。Android 11+ 启动时额外采集并按时间戳去重记录一次上次进程的系统退出原因（`ApplicationExitInfo` 原因分类、退出状态、内存占用与脱敏描述），用于区分后台冻结/省电强杀、内存回收、ANR 或 Native 崩溃。
 - **文件与轮转**：位于 App 私有目录 `files/logs/emorepo.log`（不进入 Git 仓库），UTF-8 JSONL 格式，单文件满 2 MiB 轮转，保留当前文件 + 4 个历史文件（总量 ≤ 10 MiB）；串行写入并立即刷新，文件异常回退 `logcat` 不中断主业务。
 - **脱敏铁律**：严禁记录聊天内容、消息正文、联系人、群号/群名、账号/会话标识、Git Token、认证头、作者邮箱、图片字节、截屏图像或外部 URI；远端 URL 仅保留脱敏后的 HTTPS 地址，异常堆栈写入前按当前 Token 与常见凭据形式二次脱敏。
 - **手动导出 ZIP**：设置页通过系统文件创建器导出 `EmoRepo-diagnostics-<时间>.zip`（含日志快照与基础设备/仓库状态 `diagnostics.json`，不含设置 XML、Token、索引、图片或最近使用）。

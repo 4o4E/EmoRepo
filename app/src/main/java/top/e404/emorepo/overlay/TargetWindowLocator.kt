@@ -64,7 +64,13 @@ object TargetWindowLocator {
     fun fromAccessibilityWindows(windows: List<AccessibilityWindowInfo>?): List<WindowCandidate> {
         if (windows.isNullOrEmpty()) return emptyList()
         return windows.mapNotNull { window ->
-            val pkg = runCatching { window.root?.packageName?.toString() }.getOrNull() ?: return@mapNotNull null
+            val root = runCatching { window.root }.getOrNull() ?: return@mapNotNull null
+            val pkg = try {
+                root.packageName?.toString()
+            } finally {
+                @Suppress("DEPRECATION")
+                runCatching { root.recycle() }
+            } ?: return@mapNotNull null
             val bounds = Rect()
             window.getBoundsInScreen(bounds)
             WindowCandidate(

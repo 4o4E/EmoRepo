@@ -29,9 +29,14 @@ class EmoRepoQuickTileService : TileService() {
                 }
             } else {
                 launchShadeCollapse(openPanelAfter = false)
+                val message = when (EmoRepoAccessibilityService.currentState(applicationContext)) {
+                    AccessibilityServiceState.MALFUNCTIONING ->
+                        "无障碍服务出现故障，请前往系统无障碍设置关闭后重新开启"
+                    else -> "请先在 EmoRepo 设置中开启无障碍服务"
+                }
                 Toast.makeText(
                     applicationContext,
-                    "请先在 EmoRepo 设置中开启无障碍服务",
+                    message,
                     Toast.LENGTH_SHORT,
                 ).show()
             }
@@ -42,11 +47,14 @@ class EmoRepoQuickTileService : TileService() {
     private fun updateTileState() {
         val tile = qsTile ?: return
         val settings = SettingsStore(applicationContext).load()
-        val active = EmoRepoAccessibilityService.isRunning() && settings.isAccessibilityOverlayEnabledForAnyApp()
+        val serviceState = EmoRepoAccessibilityService.currentState(applicationContext)
+        val active = serviceState == AccessibilityServiceState.RUNNING &&
+            settings.isAccessibilityOverlayEnabledForAnyApp()
         tile.state = if (active) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         if (Build.VERSION.SDK_INT >= 29) {
             tile.subtitle = when {
-                !EmoRepoAccessibilityService.isRunning() -> "未开启无障碍"
+                serviceState == AccessibilityServiceState.MALFUNCTIONING -> "无障碍故障"
+                serviceState != AccessibilityServiceState.RUNNING -> "未开启无障碍"
                 !settings.isAccessibilityOverlayEnabledForAnyApp() -> "未启用应用"
                 else -> "展开表情面板"
             }

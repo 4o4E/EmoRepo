@@ -56,6 +56,11 @@ internal class DragAndDropSender(
         Thread(runnable, "EmoRepo-DragSender").apply { isDaemon = true }
     }
 
+    fun shutdown() {
+        mainHandler.removeCallbacksAndMessages(null)
+        worker.shutdownNow()
+    }
+
     fun send(
         targetPackage: String,
         file: File,

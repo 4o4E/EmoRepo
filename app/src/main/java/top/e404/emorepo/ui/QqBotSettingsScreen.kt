@@ -55,6 +55,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.launch
+import top.e404.emorepo.overlay.AccessibilityServiceState
 import top.e404.emorepo.overlay.EmoRepoAccessibilityService
 import top.e404.emorepo.qqbot.KeystoreQqBotSecretStore
 import top.e404.emorepo.qqbot.QqBotKeepAliveMode
@@ -108,12 +109,8 @@ fun QqBotSettingsScreen(
     var validationError by remember { mutableStateOf<String?>(null) }
     var activeDialog by remember { mutableStateOf(QqBotBasicDialog.NONE) }
 
-    var accessibilityRunning by remember {
-        mutableStateOf(
-            EmoRepoAccessibilityService.isRunning() ||
-                EmoRepoAccessibilityService.isEnabledInSettings(context),
-        )
-    }
+    val accessibilityState = rememberAccessibilityServiceState(context)
+    val ignoringBatteryOptimizations = rememberIgnoringBatteryOptimizationsState(context)
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -121,8 +118,6 @@ fun QqBotSettingsScreen(
                 settings = settingsStore.load()
                 hasSecret = secretStore.hasSecret()
                 pairedOpenid = settingsStore.loadPairedUserOpenid()
-                accessibilityRunning = EmoRepoAccessibilityService.isRunning() ||
-                    EmoRepoAccessibilityService.isEnabledInSettings(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -191,17 +186,35 @@ fun QqBotSettingsScreen(
                 if (
                     settings.enabled &&
                     settings.keepAliveMode == QqBotKeepAliveMode.ACCESSIBILITY_SERVICE &&
-                    !accessibilityRunning
+                    accessibilityState != AccessibilityServiceState.RUNNING
                 ) {
                     SettingsGroupDivider()
                     SettingsNavigationRow(
                         icon = SettingsIcons.Shield,
-                        title = "打开无障碍设置",
-                        subtitle = "无障碍服务未开启，点击前往系统开启",
+                        title = if (accessibilityState == AccessibilityServiceState.MALFUNCTIONING) {
+                            "无障碍服务出现故障"
+                        } else {
+                            "打开无障碍设置"
+                        },
+                        subtitle = if (accessibilityState == AccessibilityServiceState.MALFUNCTIONING) {
+                            "系统开关已开但服务已停止，请前往系统设置关闭后重新开启"
+                        } else {
+                            "无障碍服务未开启，点击前往系统开启"
+                        },
                         subtitleIsError = true,
                         onClick = {
                             context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                         },
+                    )
+                }
+                if (settings.enabled && !ignoringBatteryOptimizations) {
+                    SettingsGroupDivider()
+                    SettingsNavigationRow(
+                        icon = SettingsIcons.Battery,
+                        title = "忽略电池优化",
+                        subtitle = "未放行，建议忽略以防后台被系统冻结断连或触发无障碍故障",
+                        subtitleIsError = true,
+                        onClick = { openIgnoreBatteryOptimizationSettings(context) },
                     )
                 }
             }

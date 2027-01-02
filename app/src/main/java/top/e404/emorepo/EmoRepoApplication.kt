@@ -13,6 +13,7 @@ import coil3.gif.GifDecoder
 import coil3.memory.MemoryCache
 import top.e404.emorepo.config.SettingsStore
 import top.e404.emorepo.diagnostics.DiagnosticLogger
+import top.e404.emorepo.diagnostics.ProcessExitDiagnostics
 import top.e404.emorepo.diagnostics.TelemetryReporter
 import top.e404.emorepo.git.GitSyncScheduler
 import top.e404.emorepo.overlay.MediaStoreStager
@@ -38,6 +39,7 @@ class EmoRepoApplication : Application(), SingletonImageLoader.Factory {
             event = "application_created",
             fields = mapOf("version" to BuildConfig.VERSION_NAME),
         )
+        ProcessExitDiagnostics.recordPreviousExitAsync(this)
         GitSyncScheduler.updatePeriodic(this, SettingsStore(this).load())
         MediaStoreStager.cleanupStaleAsync(this)
         if (QqBotSettingsStore(this).load().enabled) {

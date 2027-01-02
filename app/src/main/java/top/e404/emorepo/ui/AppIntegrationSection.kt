@@ -27,7 +27,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,9 +35,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import top.e404.emorepo.R
 import top.e404.emorepo.config.DEFAULT_FLOATING_BALL_LABEL
 import top.e404.emorepo.config.FLOATING_BALL_LABEL_PRESETS
@@ -47,7 +43,7 @@ import top.e404.emorepo.config.QqIntegrationMode
 import top.e404.emorepo.config.WECHAT_PACKAGE_NAME
 import top.e404.emorepo.config.WechatIntegrationMode
 import top.e404.emorepo.config.validateFloatingBallLabel
-import top.e404.emorepo.overlay.EmoRepoAccessibilityService
+import top.e404.emorepo.overlay.AccessibilityServiceState
 import top.e404.emorepo.overlay.EmoRepoQuickTileService
 
 /**
@@ -74,23 +70,9 @@ fun AppIntegrationSection(
     onFloatingBallLabelChange: (String) -> Unit,
 ) {
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    var accessibilityRunning by remember {
-        mutableStateOf(
-            EmoRepoAccessibilityService.isRunning() ||
-                EmoRepoAccessibilityService.isEnabledInSettings(context),
-        )
-    }
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                accessibilityRunning = EmoRepoAccessibilityService.isRunning() ||
-                    EmoRepoAccessibilityService.isEnabledInSettings(context)
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
+    val accessibilityState = rememberAccessibilityServiceState(context)
+    val ignoringBatteryOptimizations = rememberIgnoringBatteryOptimizationsState(context)
+    val accessibilityRunning = accessibilityState == AccessibilityServiceState.RUNNING
 
     val anyAccessibilityEnabled =
         qqIntegrationMode == QqIntegrationMode.ACCESSIBILITY ||
@@ -218,7 +200,13 @@ fun AppIntegrationSection(
 
         if (anyAccessibilityEnabled) {
             Text(
-                if (accessibilityRunning) "无障碍服务：已开启" else "无障碍服务：未开启（需要开启才能显示悬浮窗并自动发送）",
+                when (accessibilityState) {
+                    AccessibilityServiceState.RUNNING -> "无障碍服务：运行中"
+                    AccessibilityServiceState.MALFUNCTIONING ->
+                        "无障碍服务：出现故障（系统开关已开但服务已停止，请关闭后重新开启）"
+                    AccessibilityServiceState.DISABLED ->
+                        "无障碍服务：未开启（需要开启才能显示悬浮窗并自动发送）"
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (accessibilityRunning) {
                     MaterialTheme.colorScheme.primary
@@ -230,7 +218,7 @@ fun AppIntegrationSection(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (!accessibilityRunning && Build.VERSION.SDK_INT >= 33) {
+                if (accessibilityState == AccessibilityServiceState.DISABLED && Build.VERSION.SDK_INT >= 33) {
                     OutlinedButton(onClick = { openAppDetails(context, context.packageName) }) {
                         Text("1. 应用信息（允许受限设置）")
                     }
@@ -242,7 +230,20 @@ fun AppIntegrationSection(
                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                         )
                     },
-                ) { Text(if (accessibilityRunning) "无障碍设置" else "开启无障碍服务") }
+                ) {
+                    Text(
+                        when (accessibilityState) {
+                            AccessibilityServiceState.RUNNING -> "无障碍设置"
+                            AccessibilityServiceState.MALFUNCTIONING -> "重新开启无障碍服务"
+                            AccessibilityServiceState.DISABLED -> "开启无障碍服务"
+                        },
+                    )
+                }
+                if (!ignoringBatteryOptimizations) {
+                    OutlinedButton(onClick = { openIgnoreBatteryOptimizationSettings(context) }) {
+                        Text("忽略电池优化")
+                    }
+                }
                 if (Build.VERSION.SDK_INT >= 33) {
                     OutlinedButton(onClick = { requestAddQuickTile(context) }) {
                         Text("添加控制中心开关")
@@ -254,7 +255,7 @@ fun AppIntegrationSection(
                     }
                 }
             }
-            if (!accessibilityRunning && Build.VERSION.SDK_INT >= 33) {
+            if (accessibilityState == AccessibilityServiceState.DISABLED && Build.VERSION.SDK_INT >= 33) {
                 Text(
                     "Android 13+ 侧载安装若无障碍开关为灰色，请先点「应用信息」→ 右上角更多 →「允许受限设置」，再返回开启无障碍。",
                     style = MaterialTheme.typography.bodySmall,

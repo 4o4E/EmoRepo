@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.BatterySaver
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
@@ -598,4 +599,5 @@ internal object SettingsIcons {
     val Share: ImageVector = Icons.Outlined.Share
     val Sort: ImageVector = Icons.AutoMirrored.Outlined.Sort
     val AutoAwesome: ImageVector = Icons.Outlined.AutoAwesome
+    val Battery: ImageVector = Icons.Outlined.BatterySaver
 }
