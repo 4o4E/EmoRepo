@@ -110,6 +110,25 @@ class AppSettingsTest {
         }
     }
 
+    @Test
+    fun `gates pack frequency sorting independently on recordUsageHistory`() {
+        val disabledHistory = settings().copy(
+            recordUsageHistory = false,
+            sortByFrequency = true,
+            sortPacksByFrequency = true,
+        ).validated()
+        assertEquals(false, disabledHistory.effectiveSortByFrequency)
+        assertEquals(false, disabledHistory.effectiveSortPacksByFrequency)
+
+        val onlyPacks = settings().copy(
+            recordUsageHistory = true,
+            sortByFrequency = false,
+            sortPacksByFrequency = true,
+        ).validated()
+        assertEquals(false, onlyPacks.effectiveSortByFrequency)
+        assertEquals(true, onlyPacks.effectiveSortPacksByFrequency)
+    }
+
     private fun settings(
         remoteUrl: String = "https://example.com/owner/repository.git",
         authorEmail: String = "user@example.com",

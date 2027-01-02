@@ -24,6 +24,7 @@ import top.e404.emorepo.protocol.index.EmoticonRecord
 import top.e404.emorepo.protocol.index.IndexJsonlCodec
 import top.e404.emorepo.protocol.search.EmoticonSearchMatcher
 import top.e404.emorepo.protocol.search.SearchMatchTier
+import top.e404.emorepo.protocol.usage.FrecencyScore
 import top.e404.emorepo.protocol.usage.FrecencyScorer
 import top.e404.emorepo.protocol.usage.UsageDeviceHistory
 import top.e404.emorepo.protocol.usage.UsageEventRecord
@@ -362,6 +363,49 @@ class ProtocolV2AndUsageTest {
         )
         val ranked = FrecencyScorer.rankPackRecords("pack", records, scores)
         assertEquals(listOf("b.png", "a.png", "z.png", "y.png"), ranked.map { it.name })
+    }
+
+    @Test
+    fun `frecency pack ranking sorts by total pack score while keeping collapsed packs at bottom`() {
+        data class FakePack(val name: String, val collapsed: Boolean, val files: List<String>)
+
+        val scores = mapOf(
+            UsageKey("normalLow", "1.png") to FrecencyScore(score = 1.0, lastUsedTime = 100L),
+            UsageKey("normalHigh", "1.png") to FrecencyScore(score = 2.5, lastUsedTime = 100L),
+            UsageKey("normalHigh", "2.png") to FrecencyScore(score = 2.0, lastUsedTime = 200L),
+            UsageKey("collapsedTop", "1.png") to FrecencyScore(score = 99.0, lastUsedTime = 300L),
+            UsageKey("collapsedMid", "1.png") to FrecencyScore(score = 10.0, lastUsedTime = 250L),
+        )
+        val packs = listOf(
+            FakePack("normalZeroFirst", collapsed = false, files = listOf("a.png")),
+            FakePack("collapsedMid", collapsed = true, files = listOf("1.png")),
+            FakePack("normalLow", collapsed = false, files = listOf("1.png")),
+            FakePack("collapsedZero", collapsed = true, files = listOf("x.png")),
+            FakePack("normalHigh", collapsed = false, files = listOf("1.png", "2.png")),
+            FakePack("normalZeroSecond", collapsed = false, files = listOf("b.png")),
+            FakePack("collapsedTop", collapsed = true, files = listOf("1.png")),
+        )
+
+        val ranked = FrecencyScorer.rankPacks(
+            packs = packs,
+            nameOf = { it.name },
+            collapsedOf = { it.collapsed },
+            recordNamesOf = { it.files },
+            scores = scores,
+        )
+        // 普通包按包总分降序（4.5 > 1.0 > 0），0 分严格保留物理行序；折叠包即便总分高达 99 仍保持置底并区内按总分降序。
+        assertEquals(
+            listOf(
+                "normalHigh",
+                "normalLow",
+                "normalZeroFirst",
+                "normalZeroSecond",
+                "collapsedTop",
+                "collapsedMid",
+                "collapsedZero",
+            ),
+            ranked.map { it.name },
+        )
     }
 
     @Test

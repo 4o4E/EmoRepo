@@ -43,12 +43,29 @@ class LocalPanelBackend(
         check(File(repositoryRoot, ".git").isDirectory) { "EmoRepo 仓库尚未完成初始化" }
         val settings = settingsStore.load()
         val revision = revisionTracker.revision(repositoryRoot)
-        val packs = repository.listPacks()
+        val rawPacks = repository.listPacks()
+        val scores = if (settings.effectiveSortByFrequency || settings.effectiveSortPacksByFrequency) {
+            UsageHistoryRepository(repositoryRoot, settings.deviceId).computeScores()
+        } else {
+            emptyMap()
+        }
+        val packs = if (settings.effectiveSortPacksByFrequency) {
+            FrecencyScorer.rankPacks(
+                packs = rawPacks,
+                nameOf = { it.name },
+                collapsedOf = { it.collapsed },
+                recordNamesOf = { pack -> pack.records.map { it.name } },
+                scores = scores,
+            )
+        } else {
+            rawPacks
+        }
         val recentItems = resolveRecentItems(
-            packs = packs,
+            packs = rawPacks,
             deviceId = settings.deviceId,
             maximumRecords = settings.recentMaximumRecords,
             sortByFrequency = settings.effectiveSortByFrequency,
+            precomputedScores = scores,
         )
         val recentlyAddedItems = selectRecentlyAddedItems(packs, recentItems) { item ->
             repository.imageFile(item.packId, item.record.name).isFile
@@ -224,10 +241,11 @@ class LocalPanelBackend(
         deviceId: String,
         maximumRecords: Int,
         sortByFrequency: Boolean,
+        precomputedScores: Map<UsageKey, top.e404.emorepo.protocol.usage.FrecencyScore>? = null,
     ): List<VirtualPanelItem> {
         if (sortByFrequency) {
             if (maximumRecords <= 0) return emptyList()
-            val scores = UsageHistoryRepository(repositoryRoot, deviceId).computeScores()
+            val scores = precomputedScores ?: UsageHistoryRepository(repositoryRoot, deviceId).computeScores()
             val candidates = packs.flatMap { pack ->
                 pack.records.mapNotNull { record ->
                     if (!repository.imageFile(pack.name, record.name).isFile) null

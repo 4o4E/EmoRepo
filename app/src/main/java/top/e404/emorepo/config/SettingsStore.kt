@@ -96,6 +96,8 @@ class SettingsStore(context: Context) {
             recordUsageHistory = preferences.getBoolean(KEY_RECORD_USAGE_HISTORY, false),
             sortByFrequency = preferences.getBoolean(KEY_RECORD_USAGE_HISTORY, false) &&
                 preferences.getBoolean(KEY_SORT_BY_FREQUENCY, false),
+            sortPacksByFrequency = preferences.getBoolean(KEY_RECORD_USAGE_HISTORY, false) &&
+                preferences.getBoolean(KEY_SORT_PACKS_BY_FREQUENCY, false),
             qqInputSuggestionEnabled = preferences.getBoolean(KEY_QQ_INPUT_SUGGESTION_ENABLED, false),
             qqNamedEmoticonPreviewEnabled = preferences.getBoolean(KEY_QQ_NAMED_EMOTICON_PREVIEW_ENABLED, false),
         )
@@ -126,6 +128,7 @@ class SettingsStore(context: Context) {
             putBoolean(KEY_TELEMETRY_ENABLED, valid.telemetryEnabled)
             putBoolean(KEY_RECORD_USAGE_HISTORY, valid.recordUsageHistory)
             putBoolean(KEY_SORT_BY_FREQUENCY, valid.effectiveSortByFrequency)
+            putBoolean(KEY_SORT_PACKS_BY_FREQUENCY, valid.effectiveSortPacksByFrequency)
             putBoolean(KEY_QQ_INPUT_SUGGESTION_ENABLED, valid.qqInputSuggestionEnabled)
         }
     }
@@ -236,6 +239,7 @@ class SettingsStore(context: Context) {
         private const val KEY_TELEMETRY_ENABLED = "telemetry_enabled"
         private const val KEY_RECORD_USAGE_HISTORY = "record_usage_history"
         private const val KEY_SORT_BY_FREQUENCY = "sort_by_frequency"
+        private const val KEY_SORT_PACKS_BY_FREQUENCY = "sort_packs_by_frequency"
         private const val KEY_QQ_INPUT_SUGGESTION_ENABLED = "qq_input_suggestion_enabled"
         private const val KEY_QQ_NAMED_EMOTICON_PREVIEW_ENABLED = "qq_named_emoticon_preview_enabled"
         private const val KEY_TELEMETRY_INSTALL_ID = "telemetry_install_id"

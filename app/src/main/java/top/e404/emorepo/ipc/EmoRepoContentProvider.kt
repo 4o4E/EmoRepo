@@ -485,9 +485,26 @@ class EmoRepoContentProvider : ContentProvider() {
     }
 
     private fun queryPacks(): Cursor = MatrixCursor(PACK_COLUMNS).apply {
-        val packs = repository.listPacks()
-        val recentItems = resolveRecentItems(packs)
-        val recentlyAddedItems = selectRecentlyAddedItems(packs, recentItems) { item ->
+        val settings = SettingsStore(requireNotNull(context).applicationContext).load()
+        val rawPacks = repository.listPacks()
+        val scores = if (settings.effectiveSortByFrequency || settings.effectiveSortPacksByFrequency) {
+            UsageHistoryRepository(root, settings.deviceId).computeScores()
+        } else {
+            emptyMap()
+        }
+        val packs = if (settings.effectiveSortPacksByFrequency) {
+            FrecencyScorer.rankPacks(
+                packs = rawPacks,
+                nameOf = { it.name },
+                collapsedOf = { it.collapsed },
+                recordNamesOf = { pack -> pack.records.map { it.name } },
+                scores = scores,
+            )
+        } else {
+            rawPacks
+        }
+        val recentItems = resolveRecentItems(rawPacks, precomputedScores = scores)
+        val recentlyAddedItems = selectRecentlyAddedItems(rawPacks, recentItems) { item ->
             repository.imageFile(item.packId, item.record.name).isFile
         }
         val recentCover = recentItems.firstOrNull()
@@ -591,11 +608,14 @@ class EmoRepoContentProvider : ContentProvider() {
         }
     }
 
-    private fun resolveRecentItems(packs: List<EmoticonPack>): List<VirtualPanelItem> {
+    private fun resolveRecentItems(
+        packs: List<EmoticonPack>,
+        precomputedScores: Map<UsageKey, top.e404.emorepo.protocol.usage.FrecencyScore>? = null,
+    ): List<VirtualPanelItem> {
         val settings = SettingsStore(requireNotNull(context).applicationContext).load()
         if (settings.effectiveSortByFrequency) {
             if (settings.recentMaximumRecords <= 0) return emptyList()
-            val scores = UsageHistoryRepository(root, settings.deviceId).computeScores()
+            val scores = precomputedScores ?: UsageHistoryRepository(root, settings.deviceId).computeScores()
             val candidates = packs.flatMap { pack ->
                 pack.records.mapNotNull { record ->
                     if (!repository.imageFile(pack.name, record.name).isFile) null

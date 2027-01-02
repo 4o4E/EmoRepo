@@ -218,8 +218,12 @@ fun EmoRepoApp() {
                                             },
                                         )
                                     } else {
-                                        val orderedPacks = remember(state.packs) {
-                                            orderPacksCollapsedLast(state.packs)
+                                        val orderedPacks = remember(
+                                            state.packs,
+                                            state.settings.effectiveSortPacksByFrequency,
+                                            state.usageScores,
+                                        ) {
+                                            state.displayedPacks(state.packs)
                                         }
                                         val resolvedPackName = wideSelectedPack
                                             ?.takeIf { selected -> orderedPacks.any { it.name == selected } }

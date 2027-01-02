@@ -49,15 +49,20 @@ data class AppSettings(
     val telemetryEnabled: Boolean = true,
     val recordUsageHistory: Boolean = false,
     val sortByFrequency: Boolean = false,
+    val sortPacksByFrequency: Boolean = false,
     val qqInputSuggestionEnabled: Boolean = false,
     val qqNamedEmoticonPreviewEnabled: Boolean = false,
 ) {
     val effectiveQqNamedEmoticonPreviewEnabled: Boolean
         get() = qqIntegrationMode == QqIntegrationMode.LSPOSED && qqNamedEmoticonPreviewEnabled
 
-    /** 实际生效的常用排序开关：仅在「记录使用明细」开启时允许启用。 */
+    /** 实际生效的包内常用排序开关：仅在「记录使用明细」开启时允许启用。 */
     val effectiveSortByFrequency: Boolean
         get() = recordUsageHistory && sortByFrequency
+
+    /** 实际生效的表情包按常用度排序开关：仅在「记录使用明细」开启时允许启用。 */
+    val effectiveSortPacksByFrequency: Boolean
+        get() = recordUsageHistory && sortPacksByFrequency
 
     /** QQ 输入框实时联想仅在 QQ 未关闭且联想开关开启时生效。 */
     fun isQqInputSuggestionEnabledFor(mode: QqIntegrationMode): Boolean =
@@ -133,6 +138,7 @@ fun AppSettings.validated(): AppSettings {
         commitMessage = commitMessage.trim(),
         floatingBallLabel = normalizedLabel,
         sortByFrequency = recordUsageHistory && sortByFrequency,
+        sortPacksByFrequency = recordUsageHistory && sortPacksByFrequency,
     )
 }
 

@@ -101,6 +101,39 @@ object FrecencyScorer {
     }
 
     /**
+     * 表情包展示层排序：按包内全部有效表情的 Frecency 总分降序，折叠包始终保持置底；
+     * 普通区与折叠区各自按总分降序，同分及 0 分未用包严格保留根目录 index.jsonl 物理行序。
+     */
+    fun <T> rankPacks(
+        packs: List<T>,
+        nameOf: (T) -> String,
+        collapsedOf: (T) -> Boolean,
+        recordNamesOf: (T) -> Collection<String>,
+        scores: Map<UsageKey, FrecencyScore>,
+    ): List<T> {
+        if (packs.size <= 1) return packs
+        val packScores = HashMap<Int, Double>(packs.size)
+        if (scores.isNotEmpty()) {
+            packs.forEachIndexed { index, pack ->
+                val packName = nameOf(pack)
+                var total = 0.0
+                for (recordName in recordNamesOf(pack)) {
+                    total += scores[UsageKey(packName, recordName)]?.score ?: 0.0
+                }
+                if (total > 0.0) packScores[index] = total
+            }
+        }
+        return packs
+            .withIndex()
+            .sortedWith(
+                compareBy<IndexedValue<T>> { collapsedOf(it.value) }
+                    .thenByDescending { packScores[it.index] ?: 0.0 }
+                    .thenBy { it.index },
+            )
+            .map { it.value }
+    }
+
+    /**
      * 包内展示层排序：按 Frecency 降序，同分及 0 分未用项严格保留 index.jsonl 物理行序。
      */
     fun rankPackRecords(

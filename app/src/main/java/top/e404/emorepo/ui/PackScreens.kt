@@ -82,16 +82,24 @@ fun PackListScreen(
     var createPackDialog by rememberSaveable { mutableStateOf(false) }
 
     val editing = draftArrangement != null
+    val sortPacksByFrequency = state.settings.effectiveSortPacksByFrequency
+    val manualReorderEnabled = !sortPacksByFrequency
     val columns = state.settings.packListColumns.coerceIn(
         MINIMUM_PACK_LIST_COLUMNS,
         MAXIMUM_PACK_LIST_COLUMNS,
     )
-    val orderedBrowsePacks = remember(state.packs) { orderPacksCollapsedLast(state.packs) }
+    // 物理顺序用于初始化编辑草稿，确保按常用度排序期间仅切换折叠状态时不改写根目录 index.jsonl 物理顺序。
+    val physicalCollapsedLastPacks = remember(state.packs) { orderPacksCollapsedLast(state.packs) }
+    val orderedBrowsePacks = remember(state.packs, sortPacksByFrequency, state.usageScores) {
+        state.displayedPacks(state.packs)
+    }
     val displayedPacks = draftArrangement?.mapNotNull { record ->
         state.packs.firstOrNull { it.name == record.name }?.copy(collapsed = record.collapsed)
     }
         ?.takeIf { it.size == state.packs.size }
-        ?.let(::orderPacksCollapsedLast)
+        ?.let { draftPacks ->
+            if (sortPacksByFrequency) state.displayedPacks(draftPacks) else orderPacksCollapsedLast(draftPacks)
+        }
         ?: orderedBrowsePacks
 
     BackHandler(enabled = editing) { draftArrangement = null }
@@ -106,11 +114,12 @@ fun PackListScreen(
         PackListTopBar(
             packCount = state.packs.size,
             editing = editing,
+            manualReorderEnabled = manualReorderEnabled,
             busy = state.busy,
             onOpenSettings = onOpenSettings,
             onCreatePack = { createPackDialog = true },
             onEnterEdit = {
-                draftArrangement = orderedBrowsePacks.map { PackIndexRecord(it.name, it.collapsed) }
+                draftArrangement = physicalCollapsedLastPacks.map { PackIndexRecord(it.name, it.collapsed) }
             },
             onCancelEdit = { draftArrangement = null },
             onConfirmEdit = {
@@ -151,17 +160,19 @@ fun PackListScreen(
             repository = state.repository,
             columns = columns,
             editing = editing,
+            manualReorderEnabled = manualReorderEnabled,
             selectedPackName = selectedPackName,
             onPackClick = onOpenPack,
             onPackLongClick = { name -> menuPack = state.packs.firstOrNull { it.name == name } },
             onDragStarted = {
-                if (draftArrangement == null) {
-                    draftArrangement = orderedBrowsePacks.map { PackIndexRecord(it.name, it.collapsed) }
+                if (manualReorderEnabled && draftArrangement == null) {
+                    draftArrangement = physicalCollapsedLastPacks.map { PackIndexRecord(it.name, it.collapsed) }
                 }
             },
             onMove = { fromName, toName ->
+                if (!manualReorderEnabled) return@PackGridCollection
                 val current = draftArrangement
-                    ?: orderedBrowsePacks.map { PackIndexRecord(it.name, it.collapsed) }
+                    ?: physicalCollapsedLastPacks.map { PackIndexRecord(it.name, it.collapsed) }
                 val fromItem = current.firstOrNull { it.name == fromName }
                 val toItem = current.firstOrNull { it.name == toName }
                 // 保持折叠表情包始终置底：普通包与折叠包各自区内自由排序。
@@ -173,7 +184,7 @@ fun PackListScreen(
             },
             onToggleCollapsed = { name ->
                 val current = draftArrangement
-                    ?: orderedBrowsePacks.map { PackIndexRecord(it.name, it.collapsed) }
+                    ?: physicalCollapsedLastPacks.map { PackIndexRecord(it.name, it.collapsed) }
                 draftArrangement = orderPackRecordsCollapsedLast(
                     current.map { record ->
                         if (record.name == name) record.copy(collapsed = !record.collapsed) else record
@@ -251,6 +262,7 @@ fun PackListScreen(
 private fun PackListTopBar(
     packCount: Int,
     editing: Boolean,
+    manualReorderEnabled: Boolean,
     busy: Boolean,
     onOpenSettings: () -> Unit,
     onCreatePack: () -> Unit,
@@ -295,7 +307,11 @@ private fun PackListTopBar(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = if (editing) "长按卡片拖动排序，点击角标切换折叠" else "共 $packCount 个表情包",
+                text = when {
+                    editing && manualReorderEnabled -> "长按卡片拖动排序，点击角标切换折叠"
+                    editing -> "已开启按常用度排序，点击角标切换折叠"
+                    else -> "共 $packCount 个表情包"
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -342,6 +358,7 @@ private fun PackGridCollection(
     repository: EmoticonRepository,
     columns: Int,
     editing: Boolean,
+    manualReorderEnabled: Boolean,
     selectedPackName: String? = null,
     onPackClick: (String) -> Unit,
     onPackLongClick: (String) -> Unit,
@@ -363,7 +380,7 @@ private fun PackGridCollection(
         haptics.performHapticFeedback(HapticFeedbackType.GestureEnd)
     }
 
-    if (!editing) {
+    if (!editing || !manualReorderEnabled) {
         LazyVerticalGrid(
             columns = GridCells.Fixed(columns),
             modifier = modifier,
@@ -378,15 +395,26 @@ private fun PackGridCollection(
             verticalArrangement = Arrangement.spacedBy(metrics.spacing),
         ) {
             items(packs, key = { it.name }) { pack ->
-                PackGridCard(
-                    pack = pack,
-                    repository = repository,
-                    columns = columns,
-                    cornerRadius = metrics.cornerRadius,
-                    selected = selectedPackName == pack.name,
-                    onClick = { onPackClick(pack.name) },
-                    onLongClick = { onPackLongClick(pack.name) },
-                )
+                if (editing) {
+                    PackGridCard(
+                        pack = pack,
+                        repository = repository,
+                        columns = columns,
+                        cornerRadius = metrics.cornerRadius,
+                        editing = true,
+                        onToggleCollapsed = { onToggleCollapsed(pack.name) },
+                    )
+                } else {
+                    PackGridCard(
+                        pack = pack,
+                        repository = repository,
+                        columns = columns,
+                        cornerRadius = metrics.cornerRadius,
+                        selected = selectedPackName == pack.name,
+                        onClick = { onPackClick(pack.name) },
+                        onLongClick = { onPackLongClick(pack.name) },
+                    )
+                }
             }
         }
     } else {

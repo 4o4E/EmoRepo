@@ -202,8 +202,13 @@ fun PackManagerScreen(
     }
 
     if (choosingTarget) {
-        val targetPacks = remember(state.packs, packName) {
-            orderPacksCollapsedLast(state.packs.filterNot { it.name == packName })
+        val targetPacks = remember(
+            state.packs,
+            packName,
+            state.settings.effectiveSortPacksByFrequency,
+            state.usageScores,
+        ) {
+            state.displayedPacks(state.packs.filterNot { it.name == packName })
         }
         AlertDialog(
             onDismissRequest = { choosingTarget = false },

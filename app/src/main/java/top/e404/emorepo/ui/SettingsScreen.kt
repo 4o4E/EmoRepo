@@ -225,6 +225,7 @@ fun SettingsScreen(
                         state.updateUsageSortingSettings(
                             recordUsageHistory = checked,
                             sortByFrequency = if (checked) current.sortByFrequency else false,
+                            sortPacksByFrequency = if (checked) current.sortPacksByFrequency else false,
                         )
                     },
                 )
@@ -243,6 +244,26 @@ fun SettingsScreen(
                         state.updateUsageSortingSettings(
                             recordUsageHistory = current.recordUsageHistory,
                             sortByFrequency = checked,
+                            sortPacksByFrequency = current.sortPacksByFrequency,
+                        )
+                    },
+                )
+                SettingsGroupDivider()
+                SettingsSwitchRow(
+                    icon = SettingsIcons.Archive,
+                    title = "按常用度排序表情包",
+                    subtitle = if (current.recordUsageHistory) {
+                        "开启后普通表情包按使用频率前置、折叠包保持置底，保留原始顺序，开启期间无法手动拖动排序"
+                    } else {
+                        "请先开启「记录使用明细」；开启后按频率排表情包且折叠保持置底"
+                    },
+                    checked = current.effectiveSortPacksByFrequency,
+                    enabled = current.recordUsageHistory,
+                    onCheckedChange = { checked ->
+                        state.updateUsageSortingSettings(
+                            recordUsageHistory = current.recordUsageHistory,
+                            sortByFrequency = current.sortByFrequency,
+                            sortPacksByFrequency = checked,
                         )
                     },
                 )

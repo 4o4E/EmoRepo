@@ -30,6 +30,7 @@ internal class RepositoryRevisionTracker(context: Context) {
         val digest = MessageDigest.getInstance("SHA-256")
         val settings = SettingsStore(appContext).load()
         update(digest, "sort:${settings.effectiveSortByFrequency}")
+        update(digest, "sortPacks:${settings.effectiveSortPacksByFrequency}")
         update(digest, "recentMax:${settings.recentMaximumRecords}")
         val layout = RepositoryProtocolLayout(root)
         layout.versionFile.takeIf(File::isFile)?.let { file ->

@@ -408,6 +408,20 @@ class EmoRepoState(
         }
     }
 
+    /** 返回表情包展示顺序：开启表情包常用度排序时按包总分降序且折叠置底，否则保持根目录物理顺序且折叠置底。 */
+    fun displayedPacks(sourcePacks: List<EmoticonPack> = packs): List<EmoticonPack> =
+        if (settings.effectiveSortPacksByFrequency) {
+            FrecencyScorer.rankPacks(
+                packs = sourcePacks,
+                nameOf = { it.name },
+                collapsedOf = { it.collapsed },
+                recordNamesOf = { pack -> pack.records.map { it.name } },
+                scores = usageScores,
+            )
+        } else {
+            orderPacksCollapsedLast(sourcePacks)
+        }
+
     /** 返回包内展示顺序：开启常用排序时按 Frecency 降序 + 原序兜底，否则保持 index.jsonl 原序。 */
     fun displayedPackRecords(pack: EmoticonPack): List<EmoticonRecord> =
         if (settings.effectiveSortByFrequency) {
@@ -419,15 +433,19 @@ class EmoRepoState(
     fun updateUsageSortingSettings(
         recordUsageHistory: Boolean = settings.recordUsageHistory,
         sortByFrequency: Boolean = settings.sortByFrequency,
+        sortPacksByFrequency: Boolean = settings.sortPacksByFrequency,
     ) {
         val effectiveSort = recordUsageHistory && sortByFrequency
+        val effectiveSortPacks = recordUsageHistory && sortPacksByFrequency
         if (
             settings.recordUsageHistory == recordUsageHistory &&
-            settings.sortByFrequency == effectiveSort
+            settings.sortByFrequency == effectiveSort &&
+            settings.sortPacksByFrequency == effectiveSortPacks
         ) return
         val updated = settings.copy(
             recordUsageHistory = recordUsageHistory,
             sortByFrequency = effectiveSort,
+            sortPacksByFrequency = effectiveSortPacks,
         ).validated()
         settings = updated
         scope.launch {
@@ -441,6 +459,7 @@ class EmoRepoState(
                 fields = mapOf(
                     "recordUsageHistory" to recordUsageHistory,
                     "sortByFrequency" to effectiveSort,
+                    "sortPacksByFrequency" to effectiveSortPacks,
                 ),
             )
         }
@@ -496,7 +515,7 @@ class EmoRepoState(
             return
         }
         val currentSettings = settings
-        if (!currentSettings.effectiveSortByFrequency) {
+        if (!currentSettings.effectiveSortByFrequency && !currentSettings.effectiveSortPacksByFrequency) {
             usageScores = emptyMap()
             return
         }
